@@ -15,7 +15,7 @@ dependencies:
   flutter_map: ^8.3.2
   latlong2: ^0.10.1
   intl: ^0.20.3
-  image_picker: ^1.2.3
+  image_picker: ^1.2.4
   shared_preferences: ^2.5.5
   just_audio: ^0.10.6
   share_plus: ^13.3.1
