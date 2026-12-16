@@ -1,0 +1,169 @@
+name: Mobile CI
+
+# Builds the Rent Hub Flutter app on every push that touches mobile/** and on
+# manual dispatch:
+#   - Android: release APK (debug-signed, for QA/demo/sideloading)
+#   - iOS:     unsigned release IPA for inspection. Device install and
+#              TestFlight need an Apple Developer Program membership and a
+#              signing profile. See docs/IOS_BUILD.md.
+"on":
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'mobile/**'
+      - '!mobile/ios/fastlane/**'
+      - '!mobile/android/playstore/**'
+      - '.github/workflows/mobile.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.47.4'
+
+jobs:
+  android:
+    name: Android APK (release)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Flutter version
+        run: flutter --version
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Run tests
+        run: flutter test
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Name artifact and write checksum
+        run: |
+          cd build/app/outputs/flutter-apk
+          cp app-release.apk RentHub-1.1.0.apk
+          sha256sum RentHub-1.1.0.apk | tee RentHub-1.1.0.apk.sha256
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RentHub-android-apk
+          path: |
+            mobile/build/app/outputs/flutter-apk/RentHub-1.1.0.apk
+            mobile/build/app/outputs/flutter-apk/RentHub-1.1.0.apk.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Job summary
+        run: |
+          {
+            echo "## Android release APK"
+            echo ""
+            echo "- Package: \`au.com.ltd.landlords_tenants_direct\`"
+            echo "- Version: \`1.0.0+1\`"
+            echo "- Signed with the debug keystore: installable for QA and demos, **not Play Store ready**."
+            echo "- Download artifact \`RentHub-android-apk\` (contains the APK and its sha256)."
+            echo ""
+            echo "APKs are Android-only. iOS ships a \`.ipa\`; see \`docs/IOS_BUILD.md\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  ios:
+    name: iOS unsigned IPA (release)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Flutter version
+        run: flutter --version
+
+      - name: Precache iOS artifacts
+        run: flutter precache --ios
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build iOS (no code signing)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package unsigned IPA
+        run: |
+          cd build/ios/iphoneos
+          rm -rf Payload RentHub-1.1.0-unsigned.ipa
+          mkdir Payload
+          cp -R Runner.app Payload/
+          zip -qry RentHub-1.1.0-unsigned.ipa Payload
+          shasum -a 256 RentHub-1.1.0-unsigned.ipa | tee RentHub-1.1.0-unsigned.ipa.sha256
+          unzip -l RentHub-1.1.0-unsigned.ipa
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: RentHub-ios-unsigned
+          path: |
+            mobile/build/ios/iphoneos/RentHub-1.1.0-unsigned.ipa
+            mobile/build/ios/iphoneos/RentHub-1.1.0-unsigned.ipa.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Job summary
+        run: |
+          {
+            echo "## iOS unsigned IPA"
+            echo ""
+            echo "- Bundle id: \`au.com.ltd.landlordsTenantsDirect\`"
+            echo "- Version: \`1.0.0+1\`"
+            echo "- **Unsigned.** It cannot be installed on a normal iPhone and cannot go to TestFlight as-is."
+            echo "- No Apple Developer account or signing certificate is available in CI, so the job only"
+            echo "  proves the iOS build compiles and packages."
+            echo ""
+            echo "### To install on a device or ship via TestFlight"
+            echo ""
+            echo "1. Join the **Apple Developer Program** (USD 99/year)."
+            echo "2. Create the App ID \`au.com.ltd.landlordsTenantsDirect\` in the Apple Developer portal."
+            echo "3. Build a signed archive locally on macOS with your Apple Development team:"
+            echo "   \`flutter build ipa --release --export-options-plist=ios/ExportOptions.plist\`."
+            echo "4. Upload the signed IPA to App Store Connect / TestFlight with Transporter."
+            echo ""
+            echo "Full instructions: \`docs/IOS_BUILD.md\`."
+          } >> "$GITHUB_STEP_SUMMARY"

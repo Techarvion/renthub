@@ -1,0 +1,43 @@
+name: site health
+
+# Free uptime check for the public site and the download assets.
+# Runs every 6 hours and on demand. A failed run shows in the Actions tab and
+# can be routed to email/Slack notifications from repository settings.
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Public site and downloads
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check the site and demo
+        run: |
+          set -e
+          for url in \
+            "https://sushant-me.github.io/renthub/" \
+            "https://sushant-me.github.io/renthub/privacy.html" \
+            "https://sushant-me.github.io/renthub/support.html"; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' -L "$url")
+            echo "$code $url"
+            test "$code" = "200"
+          done
+
+      - name: Check the release downloads
+        run: |
+          set -e
+          for url in \
+            "https://github.com/sushant-me/renthub/releases/download/v1.1.1/RentHub-1.1.1-signed.apk" \
+            "https://github.com/sushant-me/renthub/releases/download/v1.1.1/RentHub-1.1.1-signed.ipa" \
+            "https://github.com/sushant-me/renthub/releases/download/v1.0.0/RentHub-APK-Emulator-Clip.mp4" \
+            "https://github.com/sushant-me/renthub/releases/download/v1.0.0/RentHub-Web-Demo.mp4"; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' -L -r 0-0 "$url")
+            echo "$code $url"
+            test "$code" = "206" -o "$code" = "200"
+          done

@@ -1,0 +1,8 @@
+{
+  "tracks": [
+    { "id": "m-golden-hour", "title": "Golden Hour", "mood": "Warm", "durationSec": 27, "url": "/music/golden-hour.mp3", "credit": "Rent Hub Studio" },
+    { "id": "m-city-lights", "title": "City Lights", "mood": "Evening", "durationSec": 23, "url": "/music/city-lights.mp3", "credit": "Rent Hub Studio" },
+    { "id": "m-sunday-morning", "title": "Sunday Morning", "mood": "Bright", "durationSec": 22, "url": "/music/sunday-morning.mp3", "credit": "Rent Hub Studio" },
+    { "id": "m-coastal-drive", "title": "Coastal Drive", "mood": "Airy", "durationSec": 25, "url": "/music/coastal-drive.mp3", "credit": "Rent Hub Studio" }
+  ]
+}

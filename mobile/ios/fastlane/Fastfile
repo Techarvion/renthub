@@ -1,0 +1,34 @@
+# TestFlight lanes for the Rent Hub iPhone app.
+#
+# One-time setup:
+#   1. Apple Developer Program membership (USD 99/year).
+#   2. Xcode signed in with the team, bundle id au.com.ltd.landlordsTenantsDirect
+#      registered and automatic signing enabled for Runner.
+#   3. Environment: APPLE_ID, APPLE_TEAM_ID, and an app-specific password in
+#      FASTLANE_APPLE_APPLICATION_SPECIFIC_PASSWORD.
+#
+#   cd mobile/ios
+#   fastlane ios beta      # build IPA + upload to TestFlight
+#   fastlane ios build     # build IPA only
+#
+# The unsigned IPA produced by CI is for build verification only; it cannot be
+# installed on a device and cannot be uploaded to TestFlight.
+
+default_platform(:ios)
+
+platform :ios do
+  desc "Build a signed IPA (requires Xcode signing set up for the team)"
+  lane :build do
+    sh("cd .. && flutter build ipa --release --export-method app-store-connect")
+    lane_context[SharedValues::IPA_OUTPUT_PATH] ||= "../build/ios/ipa/RentHub.ipa"
+  end
+
+  desc "Build and upload to TestFlight"
+  lane :beta do
+    build
+    upload_to_testflight(
+      skip_waiting_for_build_processing: true
+    )
+    UI.success("Uploaded to TestFlight. Add testers in App Store Connect; processing usually takes 10 to 30 minutes.")
+  end
+end

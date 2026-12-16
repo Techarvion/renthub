@@ -1,0 +1,3 @@
+app_identifier("au.com.ltd.landlordsTenantsDirect")
+team_id(ENV["APPLE_TEAM_ID"])
+apple_id(ENV["APPLE_ID"])

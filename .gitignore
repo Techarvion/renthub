@@ -1,0 +1,88 @@
+# ── Node / Next ──
+node_modules/
+.next/
+out/
+*.log
+npm-debug.log*
+yarn-error.log*
+
+# ── Environment & secrets ──
+.env
+.env.local
+.env.*.local
+data/secret.key
+
+# ── Data (local dev DB — contains seeded user data; NEVER commit) ──
+data/*
+!data/.gitkeep
+# Seed fixtures are part of the repo (demo data, no secrets)
+!data/fixtures/
+!data/fixtures/**
+storage/
+!storage/.gitkeep
+
+# ── Flutter / mobile build & tooling ──
+mobile/.dart_tool/
+mobile/build/
+mobile/.flutter-plugins*
+mobile/.packages
+mobile/.idea/
+mobile/*.iml
+mobile/.metadata
+mobile/android/.gradle/
+mobile/android/app/.cxx/
+mobile/android/local.properties
+mobile/ios/Pods/
+mobile/ios/.symlinks/
+mobile/ios/Flutter/ephemeral/
+mobile/ios/Flutter/flutter_export_environment.sh
+
+# ── Generated design artifacts (regenerable) ──
+design/previews/
+design/figma-screens/
+design/videos/
+design/figma-plugin/code.js
+
+# ── Local QA sandbox ──
+.qa-sandbox/
+.dsh/
+
+# ── Large regenerable doc views ──
+docs/*.html
+docs/_extracted_all.txt
+docs/_extracted_all.json
+
+# ── Editor / OS ──
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# ── Sensitive / generated ──
+design/playwright-profile/
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# ── Build artifacts & evidence (regenerate locally) ──
+dist/
+qa/shots/
+.next-build/
+
+# Android upload signing (never commit)
+mobile/android/key.properties
+mobile/android/*.jks
+mobile/android/*.keystore
+
+# Generated Android build output
+mobile/android/build/
+.next-tunnel/
+
+# ── Local-only artifacts (not part of the code handoff) ──
+/RentHub-*.pdf
+docs/peter-audio-*
+docs/RentHub-Peter-Feedback-*
+qa/evidence/e2e/
+.tmp-*

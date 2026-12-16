@@ -1,0 +1,21 @@
+# Analyzer configuration for the Landlords & Tenants Direct Flutter app.
+analyzer:
+  errors:
+    # Flutter 3.47 moved material.dart/cupertino.dart into the new material_ui
+    # packages; the old imports still work and are being migrated separately.
+    deprecated_member_use: ignore
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
+    - web/**
+include: package:flutter_lints/flutter.yaml
+
+linter:
+  rules:
+    # Style-preference lints disabled for consistency — these are opinionated
+    # formatting suggestions, not correctness or safety issues:
+    use_null_aware_elements: false
+    unnecessary_underscores: false
+    unnecessary_brace_in_string_interps: false
+    unnecessary_string_interpolations: false
