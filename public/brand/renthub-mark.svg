@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Rent Hub">
+  <circle cx="32" cy="32" r="28" fill="none" stroke="#0B0B0C" stroke-width="3.2"/>
+  <path d="M11.5 34.5 32 17.5l20.5 17-2.4 2.9L32 22.4 13.9 37.4z" fill="#0B0B0C"/>
+  <path d="M17.5 33.5h29V50h-8.6V39.8h-4.2V50H17.5z" fill="#0B0B0C"/>
+  <rect x="24" y="38.5" width="6.4" height="4.6" fill="#FFFFFF"/>
+  <rect x="34.5" y="38.5" width="6.4" height="4.6" fill="#FFFFFF"/>
+  <rect x="42.5" y="21.5" width="4" height="10" fill="#0B0B0C"/>
+  <path d="M49.4 9.2c.55 3.85 2.6 5.9 6.45 6.45-3.85.55-5.9 2.6-6.45 6.45-.55-3.85-2.6-5.9-6.45-6.45 3.85-.55 5.9-2.6 6.45-6.45Z" fill="#F52874"/>
+</svg>

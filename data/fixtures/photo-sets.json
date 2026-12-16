@@ -1,0 +1,110 @@
+{
+  "sets": [
+    {
+      "id": "set-bondi",
+      "label": "Bondi coastal apartment",
+      "photos": [
+        "/photos-real/syd-apartment-white.jpg",
+        "/photos-real/syd-living-bright.jpg",
+        "/photos-real/syd-kitchen-white.jpg",
+        "/photos-real/syd-bedroom-soft.jpg",
+        "/photos-real/syd-bathroom-clean.jpg"
+      ]
+    },
+    {
+      "id": "set-chatswood",
+      "label": "Chatswood high-rise",
+      "photos": [
+        "/photos-real/syd-apartment-block.jpg",
+        "/photos-real/syd-living-view.jpg",
+        "/photos-real/syd-kitchen-minimal.jpg",
+        "/photos-real/syd-bedroom-view.jpg",
+        "/photos-real/syd-bathroom-modern.jpg"
+      ]
+    },
+    {
+      "id": "set-parramatta",
+      "label": "Parramatta family house",
+      "photos": [
+        "/photos-real/syd-house-weatherboard.jpg",
+        "/photos-real/syd-living-elegant.jpg",
+        "/photos-real/syd-kitchen-dining.jpg",
+        "/photos-real/syd-bedroom-light.jpg",
+        "/photos-real/syd-bathroom-tiled.jpg"
+      ]
+    },
+    {
+      "id": "set-newtown",
+      "label": "Newtown terrace",
+      "photos": [
+        "/photos-real/syd-townhouse-dark.jpg",
+        "/photos-real/syd-living-heritage.jpg",
+        "/photos-real/syd-kitchen-large.jpg",
+        "/photos-real/syd-bedroom-green.jpg",
+        "/photos-real/syd-living-cosy.jpg"
+      ]
+    },
+    {
+      "id": "set-manly",
+      "label": "Manly beachside studio",
+      "photos": [
+        "/photos-real/syd-apartment-tower.jpg",
+        "/photos-real/syd-living-warm.jpg",
+        "/photos-real/syd-kitchen-bench.jpg",
+        "/photos-real/syd-bedroom-plant.jpg"
+      ]
+    },
+    {
+      "id": "set-ryde",
+      "label": "Ryde townhouse",
+      "photos": [
+        "/photos-real/syd-house-white-2.jpg",
+        "/photos-real/syd-living-cosy.jpg",
+        "/photos-real/syd-kitchen-dining.jpg",
+        "/photos-real/syd-bedroom-soft.jpg",
+        "/photos-real/syd-bathroom-clean.jpg"
+      ]
+    },
+    {
+      "id": "set-surryhills",
+      "label": "Surry Hills loft",
+      "photos": [
+        "/photos-real/syd-house-modern.jpg",
+        "/photos-real/syd-living-elegant.jpg",
+        "/photos-real/syd-kitchen-white.jpg",
+        "/photos-real/syd-bedroom-plant.jpg",
+        "/photos-real/syd-bathroom-tiled.jpg"
+      ]
+    },
+    {
+      "id": "set-hurstville",
+      "label": "Hurstville granny flat",
+      "photos": [
+        "/photos-real/syd-house-white.jpg",
+        "/photos-real/syd-living-bright.jpg",
+        "/photos-real/syd-kitchen-minimal.jpg",
+        "/photos-real/syd-bedroom-hotel.jpg"
+      ]
+    },
+    {
+      "id": "set-city",
+      "label": "City apartment",
+      "photos": [
+        "/photos-real/syd-apartment-sky.jpg",
+        "/photos-real/syd-living-warm.jpg",
+        "/photos-real/syd-kitchen-white.jpg",
+        "/photos-real/syd-bedroom-view.jpg"
+      ]
+    },
+    {
+      "id": "set-sydney-park",
+      "label": "Inner-south terrace",
+      "photos": [
+        "/photos-real/building-beach.jpg",
+        "/photos-real/syd-living-elegant.jpg",
+        "/photos-real/syd-kitchen-dining.jpg",
+        "/photos-real/syd-bedroom-green.jpg"
+      ]
+    }
+  ]
+}

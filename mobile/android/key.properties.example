@@ -1,0 +1,6 @@
+# Copy to mobile/android/key.properties for a Play-uploadable signed build.
+# Never commit the real key.properties or the .jks file.
+storeFile=upload-keystore.jks
+storePassword=change-me
+keyAlias=upload
+keyPassword=change-me

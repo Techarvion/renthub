@@ -1,0 +1,5 @@
+Contact: mailto:technologiesarvion@gmail.com
+Expires: 2027-12-31T00:00:00.000Z
+Preferred-Languages: en
+Canonical: https://renthub.arviontech.org/.well-known/security.txt
+Policy: https://renthub.de5.net/privacy.html

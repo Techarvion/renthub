@@ -1,0 +1,88 @@
+name: web
+
+# CI for the Next.js web + API. Builds the production bundle, seeds the demo
+# database and runs the API contract suite against the production server.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "components/**"
+      - "lib/**"
+      - "scripts/**"
+      - "public/**"
+      - "data/fixtures/**"
+      - "package.json"
+      - "package-lock.json"
+      - "next.config.mjs"
+      - "middleware.js"
+      - "tailwind.config.js"
+      - ".github/workflows/web.yml"
+  pull_request:
+    paths:
+      - "app/**"
+      - "components/**"
+      - "lib/**"
+      - "scripts/**"
+      - "package.json"
+      - "next.config.mjs"
+      - "middleware.js"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-verify:
+    name: Build + API contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Production build
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+      - name: Seed demo database
+        run: |
+          npm run reset
+          npm run seed
+
+      - name: Start production server and wait for health
+        run: |
+          PAYMENTS_ALLOW_SANDBOX=1 nohup npx next start -p 3210 > /tmp/web.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3210/api/health > /tmp/health.json; then
+              cat /tmp/health.json
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "server did not become healthy"; tail -100 /tmp/web.log; exit 1
+
+      - name: API contract suite
+        run: npm run verify:api
+        env:
+          BASE_URL: http://127.0.0.1:3210
+
+      - name: Upload server log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-server-log
+          path: /tmp/web.log
+          if-no-files-found: ignore

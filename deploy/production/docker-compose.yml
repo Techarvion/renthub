@@ -1,0 +1,67 @@
+# Single-host production stack: Caddy TLS + the Rent Hub web/API image.
+#
+#   cd deploy/production
+#   cp ../../.env.example .env.production   # fill production values
+#   APP_DOMAIN=app.example.com docker compose --env-file .env.production up -d --build
+#   curl https://app.example.com/api/ready
+services:
+  web:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: rent-hub:1.1.1
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    env_file:
+      - .env.production
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      APP_URL: https://${APP_DOMAIN:?set APP_DOMAIN}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env.production}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      SEED_DEMO: "0"
+    volumes:
+      - renthub-data:/app/data
+      - renthub-uploads:/app/storage
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      web:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?set APP_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  renthub-data:
+  renthub-uploads:
+  caddy-data:
+  caddy-config:

@@ -1,0 +1,139 @@
+# Rent Hub — developer code handoff
+
+Code-only snapshot of **Rent Hub**, a Sydney direct-rental marketplace (landlords/agents list, tenants find, message, book inspections, pay for agent listings and add-ons).
+
+- Web app + API: **Next.js 15 (App Router) + React 19**, Node's built-in `node:sqlite` (no external DB), files stored under `storage/`.
+- Mobile app: **Flutter 3.50** (`mobile/`) — Android + iOS, Google Sign-In, in-app Stripe PaymentSheet.
+- Marketing site: static HTML/CSS/JS in `site/`.
+- Production runs on one Docker host (`deploy/production/`: Compose + Caddy TLS + nightly backup).
+
+Documentation, delivery reports, plans, screenshots and QA evidence are **not** part of this repository — ask the owner for those and for live credentials. Nothing in this repo contains live secrets.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `app/` | Next.js routes (pages + `app/api/**` REST API) |
+| `components/` | Web UI (shell, site header/footer, listings, map, share, auth helpers) |
+| `lib/` | Server domain logic: `db.js` schema, `auth.js` (JWT/scrypt), `google.js`, `stripe.js`, `mobile-payments.js`, `adapters.js` (SMS/KYC/payments), `email.js`, `facebook.js`, `matching.js`, `pricing.js`, `scheduler.js` |
+| `mobile/` | Flutter app: `lib/` (screens, widgets, `api.dart`, `state.dart`, `payments.dart`, `google_auth.dart`), `android/`, `ios/`, `test/`, `assets/` |
+| `public/` | Runtime assets for the web app (photos, brand, music, fonts) |
+| `data/fixtures/` | Demo seed data (listings, photos, Facebook posts, music metadata) |
+| `site/` | Static marketing site (`index.html`, support/privacy/terms, assets) |
+| `scripts/` | Ops + QA entrypoints: `seed`, `bootstrap`, `backup`, `verify-api`, `loadtest`, `a11y`, `check-integrations`, `docker-entrypoint.sh`, `qa/payment-gateway.mjs` |
+| `qa/scripts/` | Browser/API QA scripts (credentials come from env) |
+| `tools/shot.mjs` | Screenshot helper (Playwright) |
+| `deploy/production/` | Production Compose stack (`web` + `caddy`), `deploy.sh`, `backup.sh`, systemd timer, `.env.production.example` |
+| `.github/workflows/` | CI: web build, mobile analyze/test, Android/iOS release, Docker, site checks |
+
+## Run the web app + API locally
+
+Requirements: **Node 22.5+** (tested on Node 24/26; `node:sqlite` is built in), npm. No database server needed.
+
+```bash
+npm ci
+cp .env.example .env          # optional locally; sensible defaults apply
+
+# Local demo data only. Passwords are never committed — choose your own and
+# export the same values for QA scripts; if omitted, local-only defaults are used.
+DEMO_PASSWORD='local-demo-pw' ADMIN_PASSWORD='local-admin-pw' npm run seed
+
+npm run dev                   # http://localhost:3210  (local API base)
+```
+
+What seed creates: `data/app.db` (SQLite), `data/secret.key` (JWT secret, auto-generated), demo users/listings/fixtures, and local logins printed at the end of the run (landlord `peter@ltd.demo`, tenant `mia@ltd.demo`, agent `agent@ltd.demo`, admin `admin@ltd.demo`, tenants `liam`/`olivia`, landlords `sarah`/`david`).
+
+Smoke checks:
+
+```bash
+curl -s http://127.0.0.1:3210/api/health
+curl -s http://127.0.0.1:3210/api/listings | head -c 300
+
+# Full API contract suite against the local server (93 checks):
+BASE_URL=http://127.0.0.1:3210 \
+  QA_PASSWORD='local-demo-pw' QA_ADMIN_PASSWORD='local-admin-pw' \
+  npm run verify:api
+```
+
+Production build locally: `npm run build && npm run start` (same port 3210). For a clean slate: `npm run reset` (deletes the local DB) then seed again.
+
+No `.env` is required for local development: Google/Stripe/email/SMS features stay in their safe no-op/sandbox modes until keys are added (`.env.example` documents every variable).
+
+## Run the mobile app
+
+Requirements: Flutter 3.50+ (Dart 3.12+), Android SDK/emulator; Xcode on macOS for iOS.
+
+```bash
+cd mobile
+flutter pub get
+flutter analyze
+flutter test
+```
+
+Local API from the **Android emulator** (default base is `http://10.0.2.2:3210`):
+
+```bash
+flutter run --dart-define=API_BASE=http://10.0.2.2:3210
+```
+
+Physical phone on the same Wi-Fi: `--dart-define=API_BASE=http://<YOUR-LAN-IP>:3210`. Release APK: `flutter build apk --release --dart-define=API_BASE=https://<your-api>`.
+
+Mobile-specific notes:
+
+- **Release signing** needs `mobile/android/key.properties` + a keystore; both are git-ignored and not in this repo — ask the owner for the upload key. Debug builds use the debug keystore.
+- `MainActivity` extends `FlutterFragmentActivity` — required by `flutter_stripe`'s PaymentSheet.
+- **Google Sign-In** (native) needs an Android OAuth client for package `au.com.ltd.landlords_tenants_direct` + the signing SHA-1 in the same Google Cloud project as the server's `GOOGLE_OAUTH_CLIENT_ID`. The app reads the web client ID from `GET /api/auth/providers`. On a real device with a Google account it opens the Play Services picker; the ID token is verified by `POST /api/auth/google`.
+- **In-app payments**: `POST /api/payments/mobile-intent` creates the ledger + card-only Stripe PaymentIntent; the app opens Stripe's PaymentSheet; `POST /api/payments/mobile-confirm` re-fetches the intent from Stripe and applies the benefit idempotently (`payment_intent.succeeded` webhook does the same). The publishable key + catalogue are served by `GET /api/payments/capabilities`; set `STRIPE_SECRET_KEY` and `STRIPE_PUBLISHABLE_KEY` on the server. Prices: agent listing credit $8/4 weeks, Featured badge $8/7 days, Premium Boost $19.99, Agent badge $8/7 days.
+- The QA screenshot harness (`lib/qa.dart`, routes `/qa/...`) and `DemoAccount` shortcuts read build-time defines: `--dart-define=DEMO_PASSWORD=... --dart-define=ADMIN_PASSWORD=...`.
+- `test/api_connectivity_test.dart` hits a live API only when run with `--dart-define=RUN_INTEGRATION=true --dart-define=API_BASE=... --dart-define=DEMO_PASSWORD=...`; otherwise it is skipped.
+- iOS is behind Android: the last signed IPA was 1.1.1 (live-API rebuild + iOS OAuth client + Stripe merchant setup still to do).
+
+## Environment variables
+
+See `.env.example` for the full annotated list. Most-used:
+
+| Variable | Purpose |
+|---|---|
+| `JWT_SECRET` | Session signing secret (auto-generated into `data/secret.key` when unset) |
+| `APP_URL` | Public origin (share links, OAuth redirect, Stripe redirects) |
+| `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET` | Payments (webhook: `/api/webhooks/stripe`, events `checkout.session.*`, `payment_intent.succeeded`, `payment_intent.payment_failed`) |
+| `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | Web + native Google Sign-In (same web client) |
+| `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_REPLY_TO` | Transactional email (password reset etc.) |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | SMS notices (no-op when unset) |
+| `FB_GROUP_ID`, `FB_GROUP_TOKEN`, `FB_PAGE_ID`, `FB_PAGE_TOKEN`, `IG_*`, `SYNC_ADAPTER` | Facebook group sync / posting (fixtures demo mode by default) |
+| `DIDIT_CLIENT_ID`, `DIDIT_CLIENT_SECRET` | KYC provider (sandbox admin-review queue when unset) |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | First production admin (`scripts/bootstrap.mjs`); never seeded in production |
+
+`instrumentation.js` boots the background scheduler + Facebook sync when the Node server starts (production). SQLite schema is created on first open in `lib/db.js`; there is no migration tool.
+
+## QA / test entrypoints
+
+Credentials are read from the environment only (`QA_PASSWORD` for tenant/landlord/agent, `QA_ADMIN_PASSWORD` for admin):
+
+```bash
+BASE_URL=http://127.0.0.1:3210 QA_PASSWORD=... QA_ADMIN_PASSWORD=... npm run verify:api
+BASE_URL=http://127.0.0.1:3210 QA_PASSWORD=... QA_ADMIN_PASSWORD=... node qa/scripts/live-security-check.mjs
+BASE_URL=http://127.0.0.1:3210 QA_PASSWORD=... QA_ADMIN_PASSWORD=... node qa/scripts/live-security-deep.mjs
+node qa/scripts/api-check.mjs      # local API contract checks
+node qa/scripts/security-check.mjs # authz / security probes
+node qa/scripts/e2e.mjs            # browser end-to-end (Playwright)
+```
+
+`scripts/loadtest.mjs` (BASE_URL, DURATION, CONCURRENCY) and `scripts/a11y.mjs` are handy for performance/accessibility checks. `qa/scripts/capture.mjs` and `tools/shot.mjs` take screenshots.
+
+## Production / deployment
+
+- **Current production**: `deploy/production/` — `docker compose --env-file .env.production up -d --build` runs `web` (Next.js, port 3000) + `caddy` (TLS, ports 80/443); SQLite + uploads live in named volumes; `backup.sh` + systemd timer write a verified nightly backup. `deploy.sh` is the deploy helper; `rent-hub*.service` / `.timer` are the systemd units.
+- **Quick self-host**: root `Dockerfile` + `docker-compose.yml` (single container, port 3210 mapped from 3000, `.env.production` file, volumes for data/uploads).
+- CI: `.github/workflows/web.yml` (build), `mobile.yml` (analyze/test), `android-release.yml` / `ios-release.yml` (signed builds via `RENT_HUB_API_BASE` variable + signing secrets), `docker.yml` (image smoke test), `site-*.yml` (marketing-site checks). Signing keys and store credentials are not in the repo.
+
+## Good places to start (upgrade pointers)
+
+Payments live-mode + web paid add-ons via hosted Checkout; iOS 1.2 parity + store releases; push notifications (FCM) and email/SMS for messages, inspections and payments; saved-search/tenant-post matching alerts; online applications + bond/holding fee + e-sign; agent/landlord CRM with recurring plans; off-site backup + scheduled restore drill; automated test gates in CI.
+
+## Notes for experiments
+
+- Use a branch + PR. Do not point experiments at the production database; run locally or a separate environment.
+- The live environment currently runs Stripe in **test mode**; in-app purchases are test-card only until live keys are added.
+- Live product: <https://renthub.arviontech.org> · marketing site: <https://renthub.de5.net>.
+- Ask the owner for reviewer/demo credentials, provider accounts, signing keys and any production access; never commit secrets.

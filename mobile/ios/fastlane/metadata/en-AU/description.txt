@@ -1,0 +1,21 @@
+Rent Hub is a direct rental marketplace for Sydney, built for Landlords & Tenants Direct.
+
+Browse verified rentals from owners and agents, swipe through homes to build a shortlist, message the owner, book an inspection and share a listing to Facebook, Instagram or WhatsApp.
+
+For renters:
+- Search by suburb, postcode or train station, with price, bedrooms and pet filters.
+- A swipe deck for browsing: right to save, left to pass, undo if you change your mind.
+- Saved homes and saved searches, inspections and messages in one place.
+- Listings show who posted them: a verified owner, an agent, or a post synced from the Facebook group after admin review.
+
+For owners and agents:
+- List a place for free. Add up to six photos and an optional soundtrack.
+- Manage enquiries, inspections and your dashboard from the app.
+- Agents can list without a subscription.
+
+Safety:
+- Every post synced from the Facebook group is reviewed by an admin before it becomes a listing.
+- Verified badges, report a listing, and phone numbers shared only after you message.
+- Bait pricing and discriminatory wording are flagged automatically.
+
+Rent Hub is free to browse and free to list. Rent direct. Skip the agency.

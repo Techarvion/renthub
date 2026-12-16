@@ -1,0 +1,8 @@
+[Unit]
+Description=Rent Hub verified SQLite backup
+After=rent-hub.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/rent-hub/deploy/production
+ExecStart=/opt/rent-hub/deploy/production/backup.sh

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Export options for a signed Rent Hub iOS build.
+
+  Replace YOUR_APPLE_TEAM_ID with the 10-character Team ID from
+  https://developer.apple.com/account (Membership details).
+
+  Usage (after signing the Runner target in Xcode): run
+    flutter build ipa, passing this plist as the export options file
+    (see docs/IOS_BUILD.md for the exact command).
+
+  For TestFlight / App Store builds change <method>development</method> to
+  <method>app-store-connect</method> and set signingStyle to manual (with a
+  distribution provisioning profile) if you are not using automatic signing.
+-->
+<plist version="1.0">
+<dict>
+	<key>method</key>
+	<string>development</string>
+	<key>teamID</key>
+	<string>YOUR_APPLE_TEAM_ID</string>
+	<key>signingStyle</key>
+	<string>automatic</string>
+	<key>stripSwiftSymbols</key>
+	<true/>
+	<key>compileBitcode</key>
+	<false/>
+	<key>uploadSymbols</key>
+	<true/>
+	<key>manageAppVersionAndBuildNumber</key>
+	<false/>
+	<key>destination</key>
+	<string>export</string>
+</dict>
+</plist>

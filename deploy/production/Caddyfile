@@ -1,0 +1,23 @@
+# Rent Hub production reverse proxy. Set APP_DOMAIN in the shell or .env.
+{$APP_DOMAIN} {
+    encode zstd gzip
+    reverse_proxy web:3000
+
+    # Defence in depth: the app sets CSP/nosniff on HTML+API; these also cover
+    # static files, uploads and error responses.
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(), microphone=(), geolocation=(self), payment=(self), usb=()"
+        -Server
+        -X-Powered-By
+    }
+
+    log {
+        output stdout
+        format json
+        level WARN
+    }
+}
