@@ -137,3 +137,5 @@ Payments live-mode + web paid add-ons via hosted Checkout; iOS 1.2 parity + stor
 - The live environment currently runs Stripe in **test mode**; in-app purchases are test-card only until live keys are added.
 - Live product: <https://renthub.arviontech.org> · marketing site: <https://renthub.de5.net>.
 - Ask the owner for reviewer/demo credentials, provider accounts, signing keys and any production access; never commit secrets.
+
+Maintained by **Sushant Poudel** ([@sushant-me](https://github.com/sushant-me)) — contact for access, credentials and provider accounts.
