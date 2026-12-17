@@ -50,6 +50,7 @@ class User {
   }
 
   bool get isLandlord => role == 'landlord' || role == 'agent';
+  bool get isTenant => role == 'tenant';
   bool get isAgent => role == 'agent';
   bool get isAdmin => role == 'admin';
   String get roleLabel => switch (role) {
@@ -252,6 +253,17 @@ class Listing {
 
   bool get isSynced => source == 'facebook';
   bool get isLeased => status == 'leased';
+  bool get isPendingReview => status == 'pending_review' || status == 'pending';
+  bool get isRejected => status == 'rejected';
+  bool get isPublic => status == 'active' || status == 'leased';
+  String get statusLabel => switch (status) {
+        'pending_review' || 'pending' => 'Pending review',
+        'rejected' => 'Rejected',
+        'leased' => 'Leased',
+        'archived' => 'Archived',
+        'draft' => 'Draft',
+        _ => 'Live',
+      };
   int get rentDollars => (rentPerWeek / 100).round();
   int get bondDollars => (bond / 100).round();
   bool get rentOnAsk => rentDollars <= 0;
@@ -299,15 +311,22 @@ class TenantPost {
   final String id;
   final String propertyType;
   final String beds;
+  final int? baths;
   final String parking;
   final String petFriendly;
   final String suburb;
   final String postcode;
   final double lat;
   final double lng;
+  final int? minRentPerWeek;
   final int maxRentPerWeek;
+  final String? moveInDate;
+  final int? occupants;
+  final String? contactPreference;
   final String bio;
   final String status;
+  final String visibility;
+  final int? fulfilledAt;
   final int createdAt;
   final int? expiresAt;
 
@@ -315,15 +334,22 @@ class TenantPost {
     required this.id,
     required this.propertyType,
     required this.beds,
+    this.baths,
     required this.parking,
     required this.petFriendly,
     required this.suburb,
     required this.postcode,
     required this.lat,
     required this.lng,
+    this.minRentPerWeek,
     required this.maxRentPerWeek,
+    this.moveInDate,
+    this.occupants,
+    this.contactPreference,
     required this.bio,
     required this.status,
+    this.visibility = 'public',
+    this.fulfilledAt,
     required this.createdAt,
     this.expiresAt,
   });
@@ -332,20 +358,75 @@ class TenantPost {
         id: '${j['id'] ?? ''}',
         propertyType: '${j['propertyType'] ?? 'unit'}',
         beds: '${j['beds'] ?? 'B2'}',
+        baths: j['baths'] == null ? null : (j['baths'] as num).toInt(),
         parking: '${j['parking'] ?? 'none'}',
         petFriendly: '${j['petFriendly'] ?? 'no'}',
         suburb: '${j['suburb'] ?? ''}',
         postcode: '${j['postcode'] ?? ''}',
         lat: ((j['lat'] ?? -33.87) as num).toDouble(),
         lng: ((j['lng'] ?? 151.21) as num).toDouble(),
+        minRentPerWeek: j['minRentPerWeek'] == null ? null : (j['minRentPerWeek'] as num).toInt(),
         maxRentPerWeek: ((j['maxRentPerWeek'] ?? 0) as num).toInt(),
+        moveInDate: j['moveInDate'] as String?,
+        occupants: j['occupants'] == null ? null : (j['occupants'] as num).toInt(),
+        contactPreference: j['contactPreference'] as String?,
         bio: '${j['bio'] ?? ''}',
         status: '${j['status'] ?? 'active'}',
+        visibility: '${j['visibility'] ?? 'public'}',
+        fulfilledAt: j['fulfilledAt'] == null ? null : (j['fulfilledAt'] as num).toInt(),
         createdAt: (j['createdAt'] ?? 0) as int,
         expiresAt: j['expiresAt'] == null ? null : (j['expiresAt'] as num).toInt(),
       );
 
-  String get rentLabel => '\$${(maxRentPerWeek / 100).round()}';
+  bool get isOpen => status == 'active';
+  bool get isFulfilled => status == 'fulfilled';
+  bool get isHidden => visibility == 'hidden';
+
+  String get statusLabel => switch (status) {
+        'fulfilled' => 'Fulfilled',
+        'closed' => 'Closed',
+        _ => 'Open',
+      };
+
+  String get typeLabel => switch (propertyType) {
+        'house' => 'House',
+        'granny-flat' => 'Granny flat',
+        'studio' => 'Studio',
+        'room' => 'Room',
+        'sharehouse' => 'Sharehouse',
+        _ => 'Unit',
+      };
+
+  String get bedLabel {
+    if (propertyType == 'studio') return 'Studio';
+    final raw = beds.replaceFirst('B', '');
+    return raw.isEmpty ? 'Studio' : '$raw bed';
+  }
+
+  int get maxRentDollars => (maxRentPerWeek / 100).round();
+  int? get minRentDollars => minRentPerWeek == null ? null : (minRentPerWeek! / 100).round();
+
+  String get rentLabel => '\$$maxRentDollars';
+
+  String get budgetLabel {
+    final min = minRentDollars;
+    if (min != null && min > 0 && min < maxRentDollars) return '\$$min–\$$maxRentDollars/wk';
+    return 'up to \$$maxRentDollars/wk';
+  }
+
+  String? get bathsLabel => baths == null ? null : (baths! >= 5 ? '5+ bath' : '$baths bath');
+  String? get occupantsLabel => occupants == null ? null : '$occupants ${occupants == 1 ? 'occupant' : 'occupants'}';
+  String? get moveInLabel => moveInDate == null || moveInDate!.trim().isEmpty ? null : 'Move in ${formatMoveInDate(moveInDate!)}';
+  String? get contactPreferenceLabel => switch (contactPreference) {
+        'message' => 'Prefers messages',
+        'phone' => 'Prefers a phone call',
+        'email' => 'Prefers email',
+        _ => null,
+      };
+
+  /// Optional PRD fields that are present on this request, ready for a card row.
+  List<String> get detailLabels =>
+      [bathsLabel, occupantsLabel, moveInLabel, contactPreferenceLabel].whereType<String>().toList();
 }
 
 class Conversation {
@@ -812,6 +893,15 @@ String formatDateLabel(String value) {
   if (parsed == null) return value;
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   return '${parsed.day} ${months[parsed.month - 1]}';
+}
+
+/// Full date for a tenant's move-in date, e.g. "1 Mar 2027".
+String formatMoveInDate(String value) {
+  if (value.trim().isEmpty) return '';
+  final parsed = DateTime.tryParse(value);
+  if (parsed == null) return value;
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return '${parsed.day} ${months[parsed.month - 1]} ${parsed.year}';
 }
 
 String formatDayTime(int ms) {

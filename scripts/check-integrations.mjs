@@ -1,10 +1,16 @@
 #!/usr/bin/env node
 // Print a non-secret integration readiness report from a running deployment.
-// Usage: BASE_URL=https://app.renthub.de5.net npm run verify:integrations
+// /api/ready is restricted to admins or the monitoring service, so pass the
+// monitoring token: READY_TOKEN=... BASE_URL=https://app.example.com npm run verify:integrations
 const base = (process.env.BASE_URL || "http://127.0.0.1:3210").replace(/\/+$/, "");
-const res = await fetch(`${base}/api/ready`).catch((e) => ({ ok: false, status: 0, json: async () => ({ error: e.message }) }));
+const readyToken = String(process.env.READY_TOKEN || process.env.MONITORING_TOKEN || "").trim();
+const headers = readyToken ? { Authorization: `Bearer ${readyToken}` } : {};
+const res = await fetch(`${base}/api/ready`, { headers }).catch((e) => ({ ok: false, status: 0, json: async () => ({ error: e.message }) }));
 const json = await res.json().catch(() => ({}));
 const d = json.data || json.checks || {};
+if (res.status === 401) {
+  console.log("Readiness requires a monitoring token. Set READY_TOKEN=<monitoring token> and try again.");
+}
 const rows = [
   ["Database", d.database],
   ["Uploads", d.uploads],

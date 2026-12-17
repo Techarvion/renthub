@@ -1,13 +1,22 @@
 import { getDb, now, audit, uid } from "@/lib/db.js";
 import { requireUser, fail, ok, publicListing } from "@/lib/http.js";
-import { adapters } from "@/lib/adapters.js";
+import { createCheckoutSession, stripeConfigured } from "@/lib/stripe.js";
+import { addonFor, applySandboxAddon } from "@/lib/mobile-payments.js";
 
 export const dynamic = "force-dynamic";
 
-// One-week featured badge, $8 AUD. Same two-step payment rule as every other
-// paid placement: the badge is granted only after a confirmed charge.
-const FEATURE_CENTS = 800;
-const FEATURE_MS = 7 * 24 * 60 * 60 * 1000;
+// One-week featured badge, $8 AUD, paid through hosted Stripe Checkout on the
+// web. The badge is granted by the webhook only after Stripe confirms payment;
+// the dev sandbox settles the pending row immediately when Stripe is absent.
+const KIND = "featured_badge";
+
+function baseUrl(req) {
+  return String(process.env.APP_URL || req.nextUrl.origin).replace(/\/+$/, "");
+}
+
+function sandboxAllowed() {
+  return process.env.PAYMENTS_ALLOW_SANDBOX === "1" || process.env.NODE_ENV !== "production";
+}
 
 export async function POST(req, ctx) {
   const { id } = await ctx.params;
@@ -18,36 +27,57 @@ export async function POST(req, ctx) {
   if (!row) return fail("Listing not found", 404);
   if (row.landlord_id !== user.id && user.role !== "admin") return fail("Not permitted", 403);
 
-  const description = `Featured badge, 7 days: ${row.title}`;
-  const payment = db.prepare(
-    "INSERT INTO payments (id, user_id, listing_id, kind, amount_cents, currency, provider, intent_id, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
-  );
-  const create = await adapters.payments.createCharge({
-    userId: user.id,
-    amountCents: FEATURE_CENTS,
-    description,
-    metadata: { listingId: id, kind: "featured_badge" },
-  });
-  const ledgerId = uid();
-  payment.run(ledgerId, user.id, id, "featured_badge", FEATURE_CENTS, "aud", create.provider, create.intentId, create.status, now(), now());
-
-  let charge;
-  try {
-    charge = await adapters.payments.confirmCharge({
-      intentId: create.intentId,
-      paymentMethod: process.env.PAYMENT_TEST_METHOD || "pm_card_visa",
-    });
-  } catch (e) {
-    const failedStatus = e.status === 402 ? "failed" : "error";
-    db.prepare("UPDATE payments SET status = ?, updated_at = ? WHERE id = ?").run(failedStatus, now(), ledgerId);
-    audit(user.id, "listing.feature", "listing", id, { provider: create.provider, amountCents: FEATURE_CENTS, intent: create.intentId, status: failedStatus });
-    return fail(e.code === "card_declined" ? "Your card was declined. The listing was not featured and no charge was made." : "Payment could not be completed. The listing was not featured.", 402, { code: "PAYMENT_FAILED" });
+  const rule = addonFor(KIND);
+  const stripe = stripeConfigured();
+  if (!stripe && !sandboxAllowed()) {
+    return fail("Payments are not configured. Add Stripe credentials before selling featured badges.", 503, { code: "PAYMENTS_NOT_CONFIGURED" });
   }
 
+  const paymentId = uid();
   const t = now();
-  db.prepare("UPDATE payments SET status = ?, updated_at = ?, intent_id = ? WHERE id = ?").run(charge.status, t, charge.intent, ledgerId);
-  db.prepare("UPDATE listings SET featured = 1, featured_until = ? WHERE id = ?").run(t + FEATURE_MS, id);
-  audit(user.id, "listing.feature", "listing", id, { provider: charge.provider, amountCents: FEATURE_CENTS, intent: charge.intent, until: t + FEATURE_MS });
+  db.prepare(
+    "INSERT INTO payments (id, user_id, listing_id, kind, amount_cents, currency, provider, intent_id, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+  ).run(paymentId, user.id, id, KIND, rule.amountCents, rule.currency, stripe ? "stripe" : "sandbox", null, "pending", t, t);
+
+  if (stripe) {
+    try {
+      const base = baseUrl(req);
+      const session = await createCheckoutSession({
+        amountCents: rule.amountCents,
+        currency: rule.currency,
+        productName: rule.label,
+        description: `${rule.description} Listing: ${row.title}`,
+        customerEmail: user.email,
+        metadata: { paymentId, kind: KIND, userId: user.id, listingId: id },
+        successUrl: `${base}/dashboard?checkout=success&kind=${KIND}`,
+        cancelUrl: `${base}/dashboard?checkout=cancelled`,
+      });
+      db.prepare("UPDATE payments SET intent_id = ?, updated_at = ? WHERE id = ?").run(session.id, now(), paymentId);
+      audit(user.id, "listing.feature.checkout", "listing", id, {
+        provider: "stripe",
+        amountCents: rule.amountCents,
+        sessionId: session.id,
+        paymentId,
+      });
+      return ok({ checkoutUrl: session.url, paymentId, paid: false });
+    } catch (e) {
+      db.prepare("UPDATE payments SET status = 'error', updated_at = ? WHERE id = ?").run(now(), paymentId);
+      return fail("Checkout could not be created. Please try again.", 502, { code: e.code || "CHECKOUT_FAILED" });
+    }
+  }
+
+  // Development/test sandbox: make the paid state explicit and receipted.
+  const applied = applySandboxAddon(db, { kind: KIND, userId: user.id, listingId: id, paymentId });
+  if (!applied.applied) {
+    db.prepare("UPDATE payments SET status = 'error', updated_at = ? WHERE id = ?").run(now(), paymentId);
+    return fail("Payment could not be completed. The listing was not featured.", 500, { code: "PAYMENT_SETTLE_FAILED" });
+  }
   const updated = db.prepare("SELECT * FROM listings WHERE id = ?").get(id);
-  return ok({ listing: publicListing(updated, user), charge, paymentId: ledgerId, featuredUntil: t + FEATURE_MS });
+  return ok({
+    paid: true,
+    sandbox: true,
+    paymentId,
+    listing: publicListing(updated, user),
+    featuredUntil: applied.featuredUntil,
+  });
 }

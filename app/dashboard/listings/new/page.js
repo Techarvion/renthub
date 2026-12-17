@@ -8,13 +8,14 @@ import { useAuth, api, getData, money, propertyTypeLabel, parkingLabel, firstPho
 import { useToast } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import { ListingCard } from "@/components/listings";
-import { ShareSheet } from "@/components/share";
+import { SuburbPicker } from "@/components/suburb-picker";
+import { AMENITIES } from "@/lib/amenities.js";
 import { TrackPreviewButton } from "@/components/music";
 
 const STEPS = [
   { n: 1, label: "Photos" },
   { n: 2, label: "Details" },
-  { n: 3, label: "Review & publish" },
+  { n: 3, label: "Review & submit" },
 ];
 
 const TYPES = [
@@ -54,6 +55,13 @@ const EMPTY_FORM = {
   availableDate: "Available now",
   description: "",
   petFriendly: false,
+  amenities: [],
+  contactName: "",
+  contactPhone: "",
+  contactEmail: "",
+  company: "",
+  agencyLicence: "",
+  abn: "",
 };
 
 function readDataUrl(file) {
@@ -63,67 +71,6 @@ function readDataUrl(file) {
     reader.onerror = () => reject(new Error("Could not read that file"));
     reader.readAsDataURL(file);
   });
-}
-
-function SuburbInput({ value, onChange, invalid }) {
-  const [results, setResults] = useState([]);
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    if (value.trim().length < 2) {
-      setResults([]);
-      return;
-    }
-    const t = setTimeout(async () => {
-      const r = await getData(`/api/suburbs?q=${encodeURIComponent(value.trim())}`);
-      if (alive) setResults((r.data?.suburbs || []).slice(0, 8));
-    }, 200);
-    return () => {
-      alive = false;
-      clearTimeout(t);
-    };
-  }, [value]);
-
-  return (
-    <div className="relative">
-      <label htmlFor="wizard-suburb" className="label">Suburb</label>
-      <input
-        id="wizard-suburb"
-        className={`input ${invalid ? "input-error" : ""}`}
-        value={value}
-        onChange={(e) => {
-          onChange(e.target.value);
-          setOpen(true);
-        }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setTimeout(() => setOpen(false), 150)}
-        placeholder="Start typing, e.g. Chatswood"
-        autoComplete="off"
-        aria-invalid={invalid || undefined}
-        role="combobox"
-        aria-expanded={open && results.length > 0}
-      />
-      {open && results.length > 0 && (
-        <ul role="listbox" className="absolute z-30 mt-1 max-h-56 w-full overflow-auto rounded-input border border-line bg-paper shadow-md">
-          {results.map((s) => (
-            <li key={`${s.name}-${s.postcode}`} role="option" aria-selected={false}>
-              <button
-                type="button"
-                onMouseDown={() => {
-                  onChange(s.name);
-                  setOpen(false);
-                }}
-                className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-sm text-ink hover:bg-mist"
-              >
-                <span className="font-medium">{s.name}</span>
-                <span className="text-xs text-muted">{s.postcode}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
 }
 
 function Field({ label, htmlFor, error, hint, children, className = "" }) {
@@ -137,22 +84,6 @@ function Field({ label, htmlFor, error, hint, children, className = "" }) {
         <span className="hint">{hint}</span>
       ) : null}
     </div>
-  );
-}
-
-function Toggle({ checked, onChange, label, description, id }) {
-  return (
-    <label htmlFor={id} className="flex cursor-pointer items-start justify-between gap-4 rounded-xl border border-line p-3.5">
-      <span>
-        <span className="block text-[14px] font-semibold text-ink">{label}</span>
-        <span className="mt-0.5 block text-[12px] leading-relaxed text-muted">{description}</span>
-      </span>
-      <span className="relative mt-0.5 shrink-0">
-        <input id={id} type="checkbox" className="peer sr-only" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-        <span className="block h-6 w-11 rounded-full bg-line transition peer-checked:bg-pink peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-pink" />
-        <span className="pointer-events-none absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition peer-checked:translate-x-5" />
-      </span>
-    </label>
   );
 }
 
@@ -171,12 +102,10 @@ function Wizard() {
   const [tracks, setTracks] = useState(null);
   const [tracksUnavailable, setTracksUnavailable] = useState(false);
   const [musicTrackId, setMusicTrackId] = useState("");
-  const [social, setSocial] = useState({ facebook: true, instagram: false });
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState("");
+  const [agentSuspect, setAgentSuspect] = useState(null);
   const [published, setPublished] = useState(null);
-  const [shareOpen, setShareOpen] = useState(false);
-  const [autoPost, setAutoPost] = useState(null);
   const [listerType, setListerType] = useState(user?.role === "agent" ? "agent" : "landlord");
   const [credits, setCredits] = useState(null);
   const [creditBusy, setCreditBusy] = useState(false);
@@ -197,6 +126,12 @@ function Wizard() {
   useEffect(() => {
     if (!user) return;
     setListerType(user.role === "agent" ? "agent" : "landlord");
+    setForm((f) => ({
+      ...f,
+      company: f.company || user.company || "",
+      agencyLicence: f.agencyLicence || user.agencyLicence || "",
+      abn: f.abn || user.abn || "",
+    }));
     loadCredits();
   }, [user, loadCredits]);
 
@@ -396,8 +331,11 @@ function Wizard() {
   }
 
   /* ------------------------------- publish -------------------------------- */
-  async function publish() {
+  async function publish(opts = {}) {
     setPublishError("");
+    setAgentSuspect(null);
+    const usedLister = opts.listerType || listerType;
+    const usedAgent = usedLister === "agent";
     if (!photos.length) {
       setStep(1);
       setPhotoError("Add at least one photo before publishing.");
@@ -407,9 +345,14 @@ function Wizard() {
       setStep(2);
       return;
     }
-    if (isAgent && paidAgentCredits < 1) {
+    if (usedAgent && paidAgentCredits < 1) {
       setStep(3);
-      setPublishError("Agent listings are $8 for four weeks. Buy an agent listing pass before publishing.");
+      setPublishError("Agent listings are $8 for four weeks. Buy an agent listing pass before submitting.");
+      return;
+    }
+    if (usedAgent && form.abn.trim() && !/^\d{11}$/.test(form.abn.replace(/[\s-]/g, ""))) {
+      setStep(3);
+      setPublishError("ABN must be 11 digits.");
       return;
     }
     setPublishing(true);
@@ -429,31 +372,27 @@ function Wizard() {
       description: form.description.trim(),
       photos,
       musicTrackId: musicTrackId || null,
-      listerType,
+      listerType: usedLister,
+      amenities: form.amenities,
+      contactName: form.contactName.trim() || undefined,
+      contactPhone: form.contactPhone.trim() || undefined,
+      contactEmail: form.contactEmail.trim() || undefined,
+      agentReviewRequested: opts.agentReviewRequested === true,
     };
+    if (usedAgent) {
+      payload.company = form.company.trim() || undefined;
+      payload.agencyLicence = form.agencyLicence.trim() || undefined;
+      payload.abn = form.abn.trim() || undefined;
+    }
     const r = await api("POST", "/api/listings", payload);
+    setPublishing(false);
     if (r.status === 201) {
-      const listing = r.json.data.listing;
-      const socialResults = {};
-      // Publish to the selected Meta channels through the server-side Graph
-      // adapters. A missing credential returns a composer fallback, never a
-      // failed listing.
-      for (const [channel, wanted] of [["facebook_page", social.facebook], ["instagram", social.instagram]]) {
-        if (!wanted) continue;
-        const sp = await api("POST", `/api/listings/${encodeURIComponent(listing.id)}/social-post`, { channel });
-        socialResults[channel] = sp.status === 200 ? { ...(sp.json?.data || {}), attemptOk: true } : { posted: false, configured: false, attemptOk: false };
-      }
-      const allPosted =
-        (!social.facebook || socialResults.facebook_page?.posted) &&
-        (!social.instagram || socialResults.instagram?.posted);
-      setPublishing(false);
-      setAutoPost(socialResults);
-      setPublished(listing);
-      setShareOpen(!allPosted && (social.facebook || social.instagram));
+      // New listings are submitted for admin review before they go public, so
+      // there is no automatic social post/share until the listing is approved.
+      setPublished(r.json.data.listing);
       window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
-    setPublishing(false);
     const code = r.json?.code;
     if (code === "PHOTO_LIMIT") {
       setStep(1);
@@ -466,10 +405,16 @@ function Wizard() {
       setStep(3);
       setPublishError(r.json?.error || "Buy an agent listing pass before publishing.");
       loadCredits();
+    } else if (code === "AGENT_SUSPECTED") {
+      setStep(3);
+      setAgentSuspect({
+        reason: r.json?.agentReason || "",
+        message: r.json?.error || "This looks like an agent listing.",
+      });
     } else if (r.status === 401) {
-      router.push("/login");
+      router.push("/login?next=%2Fdashboard%2Flistings%2Fnew");
     } else {
-      setPublishError(r.json?.error || "The listing couldn't be published. Check the details and try again.");
+      setPublishError(r.json?.error || "The listing couldn't be submitted. Check the details and try again.");
     }
   }
 
@@ -505,18 +450,25 @@ function Wizard() {
 
   /* ------------------------------- success -------------------------------- */
   if (published) {
+    const pending = published.status === "pending_review";
     return (
       <DashboardShell
-        title="Your listing is live"
-        subtitle="It's on the browse page now. Share it to the Facebook group, Marketplace or a group chat."
+        title={pending ? "Submitted for review" : "Your listing is live"}
+        subtitle={
+          pending
+            ? "An admin will review your listing shortly. It goes live on the browse page once approved — we'll notify you."
+            : "It's on the browse page now. Share it to the Facebook group, Marketplace or a group chat."
+        }
       >
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
           <div className="rounded-card bg-paper p-5 shadow-sm sm:p-6">
-            <div className="flex items-center gap-2 text-green">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-green-soft">
-                <Icon name="check" className="h-4 w-4" />
+            <div className={`flex items-center gap-2 ${pending ? "text-amber" : "text-green"}`}>
+              <span className={`flex h-7 w-7 items-center justify-center rounded-full ${pending ? "bg-amber-soft" : "bg-green-soft"}`}>
+                <Icon name={pending ? "clock" : "check"} className="h-4 w-4" />
               </span>
-              <p className="text-[14px] font-bold">Published ({published.source === "facebook" ? "synced" : "direct"})</p>
+              <p className="text-[14px] font-bold">
+                {pending ? "Pending admin review — not public yet" : "Published"}
+              </p>
             </div>
             <h2 className="mt-3 font-display text-[24px] font-black tracking-tight text-ink">{published.title}</h2>
             <p className="mt-1 text-[14px] text-ink-soft">
@@ -527,46 +479,25 @@ function Wizard() {
                 ? "Agent listing · $8 paid · 4-week cycle"
                 : "Private landlord listing · free · 7-day cycle"}
             </p>
+            {pending && (
+              <p className="mt-4 rounded-xl bg-mist p-3.5 text-[13px] leading-relaxed text-ink-soft">
+                You can keep editing while it waits. If an admin asks for changes you&apos;ll get a notification and
+                can resubmit from your dashboard. Sharing to Facebook and Instagram opens once the listing is approved.
+              </p>
+            )}
             <div className="mt-5 flex flex-wrap gap-2">
               <Link href={`/listing/${published.id}`} className="btn btn-primary btn-sm">
-                View listing
+                {pending ? "Preview listing" : "View listing"}
               </Link>
-              <button type="button" onClick={() => setShareOpen(true)} className="btn btn-accent btn-sm">
-                <Icon name="share" className="h-4 w-4" />
-                Share it
-              </button>
               <Link href="/dashboard" className="btn btn-secondary btn-sm">
                 Back to dashboard
               </Link>
             </div>
-            {autoPost?.facebook_page?.posted && (
-              <p className="mt-4 rounded-xl border border-green/20 bg-green-soft p-3.5 text-[13px] leading-relaxed text-ink-soft">
-                Posted to the Landlords &amp; Tenants Direct Facebook Page
-                {autoPost.facebook_page.postId ? ` (${autoPost.facebook_page.postId})` : ""}.
-              </p>
-            )}
-            {autoPost?.instagram?.posted && (
-              <p className="mt-4 rounded-xl border border-green/20 bg-green-soft p-3.5 text-[13px] leading-relaxed text-ink-soft">
-                Posted to Instagram
-                {autoPost.instagram.postId ? ` (${autoPost.instagram.postId})` : ""}.
-              </p>
-            )}
-            {social.facebook && autoPost && !autoPost.facebook_page?.posted && (
-              <p className="mt-4 rounded-xl bg-mist p-3.5 text-[13px] leading-relaxed text-ink-soft">
-                Facebook Page posting is not connected in this environment. The share sheet is open with the caption ready.
-              </p>
-            )}
-            {social.instagram && autoPost && !autoPost.instagram?.posted && (
-              <p className="mt-4 rounded-xl bg-mist p-3.5 text-[13px] leading-relaxed text-ink-soft">
-                Instagram needs a connected business account and a public HTTPS listing photo. The share sheet is open with the caption ready.
-              </p>
-            )}
           </div>
           <div className="rounded-card bg-paper p-4 shadow-sm">
             <ListingCard listing={published} />
           </div>
         </div>
-        <ShareSheet open={shareOpen} onClose={() => setShareOpen(false)} listing={published} suggested={social} />
       </DashboardShell>
     );
   }
@@ -574,7 +505,7 @@ function Wizard() {
   return (
     <DashboardShell
       title="I'm listing a rental"
-      subtitle="Three steps. Six photos. Landlords publish free; agents pay $8 for four weeks."
+      subtitle="Three steps. Up to six photos. Landlords list free; agents pay $8 for four weeks. Every listing is reviewed by an admin before it goes live."
       actions={
         <Link href="/dashboard" className="btn btn-ghost btn-sm">
           Cancel
@@ -687,6 +618,42 @@ function Wizard() {
       {publishError && (
         <div role="alert" className="mb-5 rounded-card border border-red/30 bg-red-soft px-4 py-3 text-[13px] font-medium text-red">
           {publishError}
+        </div>
+      )}
+
+      {agentSuspect && (
+        <div role="alert" className="mb-5 rounded-card border border-amber/40 bg-amber-soft px-4 py-3.5 text-[13px] leading-relaxed text-ink">
+          <p className="font-bold">This looks like an agent listing</p>
+          <p className="mt-1 text-ink-soft">
+            {agentSuspect.message}
+            {agentSuspect.reason ? ` (${agentSuspect.reason})` : ""}
+          </p>
+          <p className="mt-1 text-ink-soft">Choose how to continue:</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => {
+                setAgentSuspect(null);
+                setListerType("agent");
+                setStep(3);
+                toast("Agent listings are $8 for 28 days — buy your listing pass in the listing plan card, then submit.", "info");
+              }}
+            >
+              Pay $8 — list as an agent
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => publish({ agentReviewRequested: true })}
+              disabled={publishing}
+            >
+              {publishing ? "Submitting…" : "This is a private listing — ask for review"}
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAgentSuspect(null)}>
+              Cancel
+            </button>
+          </div>
         </div>
       )}
 
@@ -899,7 +866,14 @@ function Wizard() {
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <SuburbInput value={form.suburb} onChange={(v) => set("suburb", v)} invalid={!!errors.suburb} />
+                  <label htmlFor="wizard-suburb" className="label">Suburb</label>
+                  <SuburbPicker
+                    id="wizard-suburb"
+                    value={form.suburb}
+                    onChange={(v) => set("suburb", v)}
+                    invalid={!!errors.suburb}
+                    placeholder="Choose a suburb"
+                  />
                   {errors.suburb && <span className="field-error" role="alert">{errors.suburb}</span>}
                 </div>
                 <Field label="Street address" htmlFor="wizard-address" error={errors.address}>
@@ -951,6 +925,62 @@ function Wizard() {
                   aria-invalid={!!errors.description || undefined}
                 />
               </Field>
+
+              <div className="mt-4">
+                <p className="label">Additional features <span className="font-normal text-muted">(optional)</span></p>
+                <p className="hint mb-2">Tick everything that applies — tenants filter on these.</p>
+                <div className="flex flex-wrap gap-2">
+                  {AMENITIES.map((a) => {
+                    const active = form.amenities.includes(a);
+                    return (
+                      <button
+                        key={a}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() =>
+                          set("amenities", active ? form.amenities.filter((x) => x !== a) : [...form.amenities, a])
+                        }
+                        className={`rounded-full border px-3 py-1.5 text-[12.5px] font-semibold transition ${
+                          active ? "border-ink bg-ink text-white" : "border-line bg-paper text-ink-soft hover:border-[#d6d2ca]"
+                        }`}
+                      >
+                        {a}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="mt-4 grid gap-4 sm:grid-cols-3">
+                <Field label="Contact name (optional)" htmlFor="wizard-contact-name" hint="Shown to tenants instead of your account name.">
+                  <input
+                    id="wizard-contact-name"
+                    className="input"
+                    value={form.contactName}
+                    onChange={(e) => set("contactName", e.target.value)}
+                    placeholder={user?.firstName ? `${user.firstName} ${user.lastName || ""}`.trim() : "e.g. Sam Taylor"}
+                  />
+                </Field>
+                <Field label="Contact phone (optional)" htmlFor="wizard-contact-phone">
+                  <input
+                    id="wizard-contact-phone"
+                    className="input"
+                    value={form.contactPhone}
+                    onChange={(e) => set("contactPhone", e.target.value)}
+                    placeholder="04xx xxx xxx"
+                  />
+                </Field>
+                <Field label="Contact email (optional)" htmlFor="wizard-contact-email">
+                  <input
+                    id="wizard-contact-email"
+                    type="email"
+                    className="input"
+                    value={form.contactEmail}
+                    onChange={(e) => set("contactEmail", e.target.value)}
+                    placeholder="you@example.com"
+                  />
+                </Field>
+              </div>
             </div>
 
             <p className="mt-4 text-[12px] leading-relaxed text-muted">
@@ -963,9 +993,9 @@ function Wizard() {
         {/* ----------------------------------------------- step 3: review */}
         {step === 3 && (
           <div>
-            <h2 className="font-display text-[22px] font-black tracking-tight text-ink">Review and publish</h2>
+            <h2 className="font-display text-[22px] font-black tracking-tight text-ink">Review and submit</h2>
             <p className="mt-1 text-[13px] text-ink-soft">
-              Check the listing, pick an optional soundtrack, then publish. It goes live immediately.
+              Check the listing, pick an optional soundtrack, then submit it. An admin approves it before it goes live.
             </p>
 
             <div className="mt-5 grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
@@ -983,6 +1013,11 @@ function Wizard() {
                     ["Address", `${form.address}${form.suburb ? `, ${form.suburb}` : ""}`],
                     ["Photos", `${photos.length} of ${MAX_PHOTOS}`],
                     ["Pets", form.petFriendly ? "Allowed" : "Not allowed"],
+                    ["Features", form.amenities.length ? form.amenities.join(", ") : "None added"],
+                    ["Contact", [form.contactName, form.contactPhone, form.contactEmail].filter(Boolean).join(" · ") || "Account details"],
+                    ...(isAgent
+                      ? [["Agency", [form.company, form.agencyLicence && `Licence ${form.agencyLicence}`, form.abn && `ABN ${form.abn}`].filter(Boolean).join(" · ") || "Not added"]]
+                      : []),
                   ].map(([k, v]) => (
                     <div key={k} className="flex items-start justify-between gap-4 px-3.5 py-2.5 text-[13px]">
                       <dt className="text-muted">{k}</dt>
@@ -1001,6 +1036,46 @@ function Wizard() {
               </div>
 
               <div>
+                {isAgent && (
+                  <fieldset className="mb-4 rounded-xl border border-line p-4">
+                    <legend className="px-1 text-[13px] font-bold text-ink">Agency details</legend>
+                    <p className="mt-1 text-[12px] leading-relaxed text-muted">
+                      Shown on the listing. Licence number and ABN are optional but recommended for agent listings.
+                    </p>
+                    <div className="mt-3 grid gap-3">
+                      <Field label="Agency / company" htmlFor="wizard-company">
+                        <input
+                          id="wizard-company"
+                          className="input"
+                          value={form.company}
+                          onChange={(e) => set("company", e.target.value)}
+                          placeholder="e.g. Harbour Rentals"
+                        />
+                      </Field>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <Field label="Licence number" htmlFor="wizard-licence">
+                          <input
+                            id="wizard-licence"
+                            className="input"
+                            value={form.agencyLicence}
+                            onChange={(e) => set("agencyLicence", e.target.value)}
+                            placeholder="e.g. REA 1234567"
+                          />
+                        </Field>
+                        <Field label="ABN" htmlFor="wizard-abn">
+                          <input
+                            id="wizard-abn"
+                            className="input"
+                            inputMode="numeric"
+                            value={form.abn}
+                            onChange={(e) => set("abn", e.target.value)}
+                            placeholder="11 digits"
+                          />
+                        </Field>
+                      </div>
+                    </div>
+                  </fieldset>
+                )}
                 <fieldset className="rounded-xl border border-line p-4">
                   <legend className="px-1 text-[13px] font-bold text-ink">Soundtrack (optional)</legend>
                   <p className="mt-1 text-[12px] leading-relaxed text-muted">
@@ -1058,39 +1133,16 @@ function Wizard() {
                   )}
                 </fieldset>
 
-                <div className="mt-4">
-                  <p className="eyebrow">Publish to social</p>
-                  <p className="mt-1 text-[12px] leading-relaxed text-muted">
-                    Choose where this rental should appear when you publish. If a channel is not connected yet, we open the share sheet with the caption ready instead.
-                  </p>
-                  <div className="mt-3 space-y-2">
-                    <Toggle
-                      id="social-facebook"
-                      checked={social.facebook}
-                      onChange={(v) => setSocial((s) => ({ ...s, facebook: v }))}
-                      label="List on Facebook"
-                      description="Posts to the Rent Hub Facebook Page when connected."
-                    />
-                    <Toggle
-                      id="social-instagram"
-                      checked={social.instagram}
-                      onChange={(v) => setSocial((s) => ({ ...s, instagram: v }))}
-                      label="List on Instagram"
-                      description="Publishes through the linked Instagram Business account when connected."
-                    />
-                  </div>
-                </div>
-
                 <button
                   type="button"
                   onClick={publish}
                   disabled={publishing || (isAgent && paidAgentCredits < 1)}
                   className="btn btn-accent btn-block mt-5 disabled:cursor-not-allowed disabled:opacity-45"
                 >
-                  {publishing ? "Publishing…" : isAgent ? "Publish agent listing" : "Publish landlord listing — free"}
+                  {publishing ? "Submitting…" : "Submit for review"}
                 </button>
                 <p className="mt-2 text-center text-[11px] leading-relaxed text-muted">
-                  By publishing you confirm the details are accurate and you have the right to lease the property.
+                  An admin checks every new listing before it goes live. By submitting you confirm the details are accurate.
                 </p>
                 <p className="mt-1 text-center text-[11px] leading-relaxed text-muted">
                   * Agent fee applies to all agent listings: $8 AUD for a 28-day listing, shown before checkout.
@@ -1119,7 +1171,7 @@ function Wizard() {
             disabled={publishing || (isAgent && paidAgentCredits < 1)}
             className="btn btn-accent disabled:cursor-not-allowed disabled:opacity-45"
           >
-            {publishing ? "Publishing…" : isAgent ? "Publish agent listing" : "Publish listing"}
+            {publishing ? "Submitting…" : "Submit for review"}
           </button>
         )}
       </div>

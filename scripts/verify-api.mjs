@@ -220,8 +220,10 @@ async function main() {
     db.prepare("DELETE FROM users WHERE id IN (?, ?)").run(authUserId, suspendedId);
   }
 
-  const ready = await api("GET", "/api/ready");
-  check("GET /api/ready reports db/uploads/schema readiness", ready.status === 200 && ready.json?.data?.database === "ok" && ready.json?.data?.uploads === "ok" && ready.json?.data?.schema?.listingCredits === true, `HTTP ${ready.status} ${ready.json?.error || ""}`);
+  const readyAnon = await api("GET", "/api/ready");
+  check("GET /api/ready is not public (401 without an admin/monitor token)", readyAnon.status === 401 && !readyAnon.json?.data, `HTTP ${readyAnon.status}`);
+  const ready = await api("GET", "/api/ready", { token: admin.token });
+  check("GET /api/ready reports db/uploads/schema readiness to admins", ready.status === 200 && ready.json?.data?.database === "ok" && ready.json?.data?.uploads === "ok" && ready.json?.data?.schema?.listingCredits === true, `HTTP ${ready.status} ${ready.json?.error || ""}`);
   // ── Local services advertising ───────────────────────────────────────────
   console.log("\nAdvertising");
   const adEmail = `qa-ad-${Date.now()}@example.test`;
@@ -434,6 +436,60 @@ async function main() {
       /* best-effort cleanup only */
     }
   }
+  // ── Listing approval workflow ────────────────────────────────────────────
+  console.log("\nListing approval workflow");
+  const pendingCreate = await api("POST", "/api/listings", {
+    token: landlord.token,
+    body: { ...baseListingBody, title: "Verification pending approval" },
+  });
+  const pendingListing = pendingCreate.json?.data?.listing;
+  const pendingId = pendingListing?.id;
+  check(
+    "new listings start as pending_review",
+    pendingCreate.status === 201 && pendingListing?.status === "pending_review",
+    `HTTP ${pendingCreate.status} ${pendingListing?.status || ""}`
+  );
+  if (pendingId) {
+    const pubFeed = await api("GET", "/api/listings?limit=60");
+    check("pending listing is hidden from the public feed", !(pubFeed.json?.data?.listings || []).some((l) => l.id === pendingId));
+    const anonPending = await api("GET", `/api/listings/${pendingId}`);
+    check("pending listing detail is hidden from the public (404)", anonPending.status === 404, `HTTP ${anonPending.status}`);
+    const ownerPending = await api("GET", `/api/listings/${pendingId}`, { token: landlord.token });
+    check("owner can preview a pending listing", ownerPending.status === 200 && ownerPending.json?.data?.listing?.status === "pending_review");
+    const queue = await api("GET", "/api/admin/listings?status=pending_review", { token: admin.token });
+    check("admin pending queue contains the listing", queue.status === 200 && (queue.json?.data?.listings || []).some((l) => l.id === pendingId));
+    const ownerApprove = await api("PATCH", `/api/admin/listings/${pendingId}`, { token: landlord.token, body: { action: "approve" } });
+    check("non-admin cannot approve a listing", ownerApprove.status === 403, `HTTP ${ownerApprove.status}`);
+    const approve = await api("PATCH", `/api/admin/listings/${pendingId}`, { token: admin.token, body: { action: "approve" } });
+    check("admin approve makes the listing active", approve.status === 200 && approve.json?.data?.listing?.status === "active", `HTTP ${approve.status} ${approve.json?.error || ""}`);
+    const anonApproved = await api("GET", `/api/listings/${pendingId}`);
+    check("approved listing is publicly visible", anonApproved.status === 200, `HTTP ${anonApproved.status}`);
+
+    const rejectTarget = await api("POST", "/api/listings", { token: landlord.token, body: { ...baseListingBody, title: "Verification rejected listing" } });
+    const rejectId = rejectTarget.json?.data?.listing?.id;
+    const rejected = await api("PATCH", `/api/admin/listings/${rejectId}`, { token: admin.token, body: { action: "reject", reason: "Please add the bond." } });
+    check(
+      "admin reject marks the listing rejected with a reason",
+      rejected.status === 200 && rejected.json?.data?.listing?.status === "rejected" && rejected.json?.data?.listing?.rejectionReason === "Please add the bond.",
+      `HTTP ${rejected.status}`
+    );
+    const rejectedView = await api("GET", "/api/admin/listings?status=rejected", { token: admin.token });
+    check("admin Rejected view lists the rejected listing", (rejectedView.json?.data?.listings || []).some((l) => l.id === rejectId));
+    const resubmit = await api("PATCH", `/api/listings/${rejectId}`, { token: landlord.token, body: { description: `${baseListingBody.description} Bond included.` } });
+    check("editing a rejected listing resubmits it for review", resubmit.status === 200 && resubmit.json?.data?.listing?.status === "pending_review", `HTTP ${resubmit.status} ${resubmit.json?.data?.listing?.status || ""}`);
+    const renewBlocked = await api("POST", `/api/listings/${rejectId}/renew`, { token: landlord.token });
+    check("renew cannot bypass approval for a listing under review", renewBlocked.status === 409, `HTTP ${renewBlocked.status}`);
+    try {
+      const { getDb } = await import("../lib/db.js");
+      const db = getDb();
+      for (const cleanupId of [pendingId, rejectId]) {
+        db.prepare("DELETE FROM notifications WHERE data LIKE ?").run(`%${cleanupId}%`);
+        db.prepare("DELETE FROM shares WHERE listing_id = ?").run(cleanupId);
+        db.prepare("DELETE FROM listings WHERE id = ?").run(cleanupId);
+      }
+    } catch { /* best-effort fixture cleanup */ }
+  }
+
   // ── Agent detection + admin review + deposit lifecycle ───────────────────
   console.log("\nAgent review + deposit lifecycle");
   const suspected = await api("POST", "/api/listings", {
@@ -445,13 +501,34 @@ async function main() {
       listerType: "landlord",
     },
   });
-  const suspectedListing = suspected.json?.data?.listing;
-  check("suspected agent wording still publishes but is flagged for review", suspected.status === 201 && typeof suspectedListing?.id === "string", `HTTP ${suspected.status} ${suspected.json?.error || ""}`);
+  check(
+    "agency-style wording is stopped before publishing (409 AGENT_SUSPECTED)",
+    suspected.status === 409 && suspected.json?.code === "AGENT_SUSPECTED",
+    `HTTP ${suspected.status} ${suspected.json?.code || ""}`
+  );
+  const reviewReq = await api("POST", "/api/listings", {
+    token: landlord.token,
+    body: {
+      ...baseListingBody,
+      title: "Verification LJ Hooker managed unit",
+      description: "Professionally managed by LJ Hooker. Contact our agency for an inspection by appointment.",
+      listerType: "landlord",
+      agentReviewRequested: true,
+    },
+  });
+  const suspectedListing = reviewReq.json?.data?.listing;
+  check(
+    "manual review request queues it as pending_review + agent review pending",
+    reviewReq.status === 201 && suspectedListing?.status === "pending_review" && suspectedListing?.agentReviewStatus === "pending",
+    `HTTP ${reviewReq.status} ${suspectedListing?.status || ""} ${suspectedListing?.agentReviewStatus || ""}`
+  );
   const agentQueue = await api("GET", "/api/admin/agent-review", { token: admin.token });
   check("admin agent-review queue contains the flagged listing", agentQueue.status === 200 && (agentQueue.json?.data?.listings || []).some((l) => l.id === suspectedListing?.id), `HTTP ${agentQueue.status}`);
   if (suspectedListing?.id) {
     const allow = await api("PATCH", `/api/admin/agent-review/${suspectedListing.id}`, { token: admin.token, body: { action: "allow" } });
     check("admin can allow a suspected agent listing", allow.status === 200 && allow.json?.data?.status === "allowed", `HTTP ${allow.status}`);
+    const approveSuspected = await api("PATCH", `/api/admin/listings/${suspectedListing.id}`, { token: admin.token, body: { action: "approve" } });
+    check("approved suspected listing goes live", approveSuspected.status === 200 && approveSuspected.json?.data?.listing?.status === "active", `HTTP ${approveSuspected.status}`);
     const deposit = await api("POST", `/api/listings/${suspectedListing.id}/deposit`, { token: landlord.token });
     check("deposit taken keeps the listing active with a 24h buffer", deposit.status === 200 && deposit.json?.data?.listing?.depositTaken === true && Number(deposit.json?.data?.listing?.depositUntil) > Date.now(), `HTTP ${deposit.status}`);
     try {
@@ -494,9 +571,11 @@ async function main() {
     (shareData?.channels || []).find((c) => c.id === "facebook_feed")?.url?.includes("facebook.com/sharer/sharer.php?u=")
   );
   check(
-    "facebook page channel exposes configured flag + composer url",
+    "facebook page channel exposes configured flag + page URL/null (never the home feed)",
     typeof (shareData?.channels || []).find((c) => c.id === "facebook_page")?.configured === "boolean" &&
-      typeof (shareData?.channels || []).find((c) => c.id === "facebook_page")?.composerUrl === "string"
+      ((shareData?.channels || []).find((c) => c.id === "facebook_page")?.composerUrl === null ||
+        typeof (shareData?.channels || []).find((c) => c.id === "facebook_page")?.composerUrl === "string") &&
+      (shareData?.pageUrl === null || typeof shareData?.pageUrl === "string")
   );
   check(
     "whatsapp channel is a wa.me link",

@@ -1,11 +1,12 @@
 import { getDb, now } from "@/lib/db.js";
-import { applyPaidIntent } from "@/lib/mobile-payments.js";
+import { applyPaidCheckout, applyPaidIntent, isCheckoutAddonKind } from "@/lib/mobile-payments.js";
 import { verifyStripeSignature } from "@/lib/stripe.js";
 
 export const dynamic = "force-dynamic";
 
 /**
- * Stripe webhook: activates a paid agent-listing credit.
+ * Stripe webhook: activates a paid agent-listing credit, a web add-on
+ * (featured badge, boost, agent badge) or an in-app PaymentSheet purchase.
  * The raw request body is required for signature verification.
  */
 export async function POST(req) {
@@ -43,6 +44,31 @@ export async function POST(req) {
   }
 
   const session = object;
+  const addonKind = String(meta.kind || "");
+
+  // Web Checkout add-ons settle from the Checkout Session. The helper is
+  // idempotent, so duplicate deliveries and a racing confirm path are safe.
+  if (isCheckoutAddonKind(addonKind) && meta.paymentId) {
+    if (type === "checkout.session.completed" || type === "checkout.session.async_payment_succeeded") {
+      // A completed checkout can still be awaiting an async payment method;
+      // that settles later via checkout.session.async_payment_succeeded.
+      if (session.payment_status === "paid") {
+        const applied = applyPaidCheckout(db, session);
+        return Response.json({ ok: true, received: true, checkout: applied });
+      }
+      return Response.json({ ok: true, received: true, pending: true, kind: addonKind });
+    }
+    if (type === "checkout.session.expired") {
+      db.prepare("UPDATE payments SET status = 'expired', updated_at = ? WHERE id = ? AND kind = ? AND status != 'succeeded'").run(
+        now(),
+        String(meta.paymentId),
+        addonKind
+      );
+      return Response.json({ ok: true, received: true, expired: true, kind: addonKind });
+    }
+    return Response.json({ ok: true, received: true, ignored: true });
+  }
+
   const creditId = meta.creditId;
   if (!creditId) return Response.json({ ok: true, ignored: true });
   const row = db.prepare("SELECT * FROM listing_credits WHERE id = ?").get(creditId);

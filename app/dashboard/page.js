@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { DashboardShell, RequireRole } from "@/components/shell";
-import { useAuth, api, getData, money, daysLeft, timeAgo, firstPhoto, fullName, propertyTypeLabel } from "@/components/client";
+import { useAuth, api, getData, money, daysLeft, timeAgo, firstPhoto, fmtDate, propertyTypeLabel } from "@/components/client";
 import { useToast, useConfirm } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import { ListingCard, ListingCardSkeleton, ListingPhoto, EmptyState } from "@/components/listings";
@@ -28,15 +28,139 @@ function StatCard({ label, value, hint, icon }) {
 function StatusBadge({ status }) {
   if (status === "active") return <span className="badge-verified">Active</span>;
   if (status === "leased") return <span className="badge-leased">Leased</span>;
-  if (status === "pending") return <span className="badge-muted">Pending review</span>;
+  if (status === "pending_review" || status === "pending") return <span className="badge-leased">Pending review</span>;
+  if (status === "rejected") return <span className="badge bg-red-soft text-red">Rejected</span>;
+  if (status === "archived") return <span className="badge-muted">Archived</span>;
   return <span className="badge-muted">{status || "Draft"}</span>;
 }
 
-function ListingActions({ listing: l, onChange, paidAddons = false }) {
+const DAY_MS = 24 * 60 * 60 * 1000;
+const PAYMENTS_NOT_CONFIGURED_MESSAGE =
+  "Payments aren't configured yet. Please try again later or contact support.";
+
+function paymentErrorMessage(r, fallback) {
+  if (r.json?.code === "PAYMENTS_NOT_CONFIGURED") return PAYMENTS_NOT_CONFIGURED_MESSAGE;
+  return r.json?.error || fallback;
+}
+
+function isAgentListing(l) {
+  return l.listerType === "agent" || l.listingPlan === "agent-4-week";
+}
+
+// A landlord listing reclassified as an agent listing stays pending and unpaid
+// until the seller covers the $8 four-week fee (with a credit or at checkout).
+function agentFeeRequired(l) {
+  return (
+    (l.status === "pending_review" || l.status === "pending") &&
+    l.listerType === "agent" &&
+    !l.listingPaidAt
+  );
+}
+
+function listingStatusNotice(l) {
+  if (l.status === "pending_review" || l.status === "pending") {
+    const lines = [];
+    if (agentFeeRequired(l)) lines.push({ text: "Agent listing — $8 fee required to submit", tone: "fee" });
+    lines.push({ text: "An admin is reviewing this listing — it isn't public yet.", tone: "muted" });
+    return lines;
+  }
+  if (l.status === "rejected") {
+    const lines = [
+      { text: "An admin didn't approve this listing. Edit it and resubmit, or contact support.", tone: "muted" },
+    ];
+    if (l.rejectionReason) lines.push({ text: `Reason: ${l.rejectionReason}`, tone: "error" });
+    return lines;
+  }
+  return null;
+}
+
+function expiryInfo(l) {
+  if (l.status === "pending_review" || l.status === "pending") return { text: "Not public yet" };
+  if (l.status === "rejected") return { text: "Not public" };
+  if (l.status === "archived") return { text: "Archived" };
+  if (l.status === "leased") {
+    if (l.leasedUntil) {
+      const ms = l.leasedUntil - Date.now();
+      if (ms > 0) return { text: `Leaves feed in ${Math.max(1, Math.ceil(ms / 3600000))}h` };
+    }
+    return { text: "Leased" };
+  }
+  if (!l.expiresAt) return { text: "No expiry" };
+  const ms = l.expiresAt - Date.now();
+  if (ms <= 0) return { text: "Expired", soon: true };
+  if (ms < DAY_MS) {
+    const hours = Math.max(1, Math.ceil(ms / 3600000));
+    return { text: hours <= 1 ? "Expires today" : `Expires in ${hours} hours`, soon: true };
+  }
+  const days = daysLeft(l.expiresAt);
+  return { text: `Expires in ${days} ${days === 1 ? "day" : "days"} · ${fmtDate(l.expiresAt, { weekday: undefined })}` };
+}
+
+function AgentBadgeCard({ badge, onReload }) {
+  const { toast } = useToast();
+  const confirm = useConfirm();
+  const [busy, setBusy] = useState(false);
+  const active = !!badge?.agentBadge;
+  const until = badge?.agentBadgeUntil;
+
+  async function purchase() {
+    const ok = await confirm(
+      active
+        ? "Renew the $8 agent badge for another 7 days? You'll be taken to Stripe's secure checkout to pay."
+        : "Add the $8 agent badge for 7 days? You'll be taken to Stripe's secure checkout to pay.",
+      { title: "Agent badge", confirmLabel: "Continue to checkout", cancelLabel: "Cancel" }
+    );
+    if (!ok) return;
+    setBusy(true);
+    const r = await api("POST", "/api/account/agent-badge");
+    setBusy(false);
+    if (r.status >= 200 && r.status < 300) {
+      const data = r.json?.data;
+      if (data?.checkoutUrl) {
+        window.location.href = data.checkoutUrl;
+        return;
+      }
+      toast(active ? "Agent badge renewed for 7 days." : "Agent badge added for 7 days.", "success");
+      onReload();
+      return;
+    }
+    toast(paymentErrorMessage(r, "The agent badge could not be purchased."), "error");
+  }
+
+  return (
+    <section className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-paper px-5 py-4 shadow-sm">
+      <div className="flex min-w-0 items-start gap-3">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-pink-soft text-pink-deep">
+          <Icon name="shield" className="h-4 w-4" />
+        </span>
+        <div className="min-w-0">
+          <h2 className="flex flex-wrap items-center gap-2 font-display text-[17px] font-black text-ink">
+            Agent badge
+            <span className="text-[13px] font-semibold text-muted">· $8 / 7 days</span>
+            {active && <span className="badge-agent">Active</span>}
+          </h2>
+          <p className="mt-0.5 text-[13px] text-ink-soft">
+            {active && until
+              ? `Active until ${fmtDate(until)}. Shown on every listing you publish while active.`
+              : "Show an Agent badge on every listing you publish while active."}
+          </p>
+        </div>
+      </div>
+      <button type="button" disabled={busy} onClick={purchase} className="btn btn-primary btn-sm shrink-0">
+        {busy ? "Opening checkout…" : active ? "Renew badge · $8" : "Get agent badge · $8"}
+      </button>
+    </section>
+  );
+}
+
+function ListingActions({ listing: l, onChange, creditAvailable = false }) {
   const { toast } = useToast();
   const confirm = useConfirm();
   const [busy, setBusy] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
+  const agentRenewal = isAgentListing(l);
+  const renewDone = agentRenewal ? "Agent listing renewed for 28 days." : "Listing renewed for 7 days.";
+  const relistDone = agentRenewal ? "Agent listing relisted for 28 days." : "Listing relisted.";
 
   async function request(method, path, label, done, confirmText, confirmLabel) {
     if (confirmText) {
@@ -48,12 +172,20 @@ function ListingActions({ listing: l, onChange, paidAddons = false }) {
     setBusy("");
     setMenuOpen(false);
     if (r.status >= 200 && r.status < 300) {
+      const data = r.json?.data;
+      // Paid add-ons go through Stripe Checkout: hand the seller to the hosted
+      // payment page. The webhook applies the benefit once Stripe confirms it.
+      if (data?.checkoutUrl) {
+        window.location.href = data.checkoutUrl;
+        return;
+      }
       toast(done, "success");
       onChange();
     } else if (r.status === 402 && r.json?.code === "AGENT_PAYMENT_REQUIRED") {
-      toast("Agent listings renew with a new $8 four-week credit. Open Pricing to buy one.", "error");
+      toast(r.json?.error || "Agent listings need a paid $8 four-week credit. Opening Pricing…", "error");
+      window.location.href = r.json?.checkoutUrl || "/pricing/agent";
     } else {
-      toast(r.json?.error || "That action failed.", "error");
+      toast(paymentErrorMessage(r, "That action failed."), "error");
     }
   }
 
@@ -70,8 +202,47 @@ function ListingActions({ listing: l, onChange, paidAddons = false }) {
       >
         Edit
       </Link>
+      {agentFeeRequired(l) &&
+        (creditAvailable ? (
+          <button
+            type="button"
+            disabled={!!busy}
+            onClick={() =>
+              call(
+                `/api/listings/${l.id}/use-credit`,
+                "use-credit",
+                "Agent listing fee paid — submitted for review."
+              )
+            }
+            title="Use one paid $8 agent listing credit to submit this listing for review"
+            className="btn btn-primary btn-sm !h-8 shrink-0 !px-3 !text-[12px]"
+          >
+            {busy === "use-credit" ? "…" : "Use credit & submit"}
+          </button>
+        ) : (
+          <Link
+            href="/pricing/agent"
+            title="Buy an $8 four-week agent listing credit"
+            className="btn btn-primary btn-sm !h-8 shrink-0 !px-3 !text-[12px]"
+          >
+            Buy $8 credit
+          </Link>
+        ))}
       {l.status === "active" && (
         <>
+          <button
+            type="button"
+            disabled={!!busy}
+            onClick={() => call(`/api/listings/${l.id}/renew`, "renew", renewDone)}
+            title={
+              agentRenewal
+                ? "Renew this agent listing with a new $8 four-week credit"
+                : "Renew this listing for another 7 days"
+            }
+            className="btn btn-primary btn-sm !h-8 shrink-0 !px-3 !text-[12px]"
+          >
+            {busy === "renew" ? "…" : "Renew"}
+          </button>
           <button
             type="button"
             disabled={!!busy}
@@ -116,10 +287,8 @@ function ListingActions({ listing: l, onChange, paidAddons = false }) {
             call(
               `/api/listings/${l.id}/renew`,
               "renew",
-              l.listerType === "agent" || l.listingPlan === "agent-4-week"
-                ? "Agent listing relisted for 28 days."
-                : "Listing relisted.",
-              l.listerType === "agent" || l.listingPlan === "agent-4-week"
+              relistDone,
+              agentRenewal
                 ? "Relist this agent listing with a new $8 four-week credit?"
                 : "Relist this property for 7 days?",
               "Relist"
@@ -159,10 +328,8 @@ function ListingActions({ listing: l, onChange, paidAddons = false }) {
                       call(
                         `/api/listings/${l.id}/renew`,
                         "renew",
-                        l.listerType === "agent" || l.listingPlan === "agent-4-week"
-                          ? "Agent listing renewed for 28 days."
-                          : "Listing renewed for 7 days.",
-                        l.listerType === "agent" || l.listingPlan === "agent-4-week"
+                        renewDone,
+                        agentRenewal
                           ? "Renew this agent listing with a new $8 four-week credit?"
                           : "Renew this listing for another 7 days?",
                         "Renew"
@@ -172,43 +339,39 @@ function ListingActions({ listing: l, onChange, paidAddons = false }) {
                   >
                     {busy === "renew" ? "Renewing…" : "Renew listing"}
                   </button>
-                  {paidAddons && (
-                    <>
-                      <button
-                        type="button"
-                        disabled={!!busy}
-                        onClick={() =>
-                          call(
-                            `/api/listings/${l.id}/feature`,
-                            "feature",
-                            "Featured badge added for 7 days.",
-                            "Add the $8 featured badge for 7 days? Payment is taken securely after you confirm.",
-                            "Feature for $8"
-                          )
-                        }
-                        className={menuItem}
-                      >
-                        Feature for $8
-                      </button>
-                      {!l.premium && (
-                        <button
-                          type="button"
-                          disabled={!!busy}
-                          onClick={() =>
-                            call(
-                              `/api/listings/${l.id}/boost`,
-                              "boost",
-                              "Premium boost applied.",
-                              "Add the $19.99 premium boost? Payment is taken securely after you confirm.",
-                              "Boost for $19.99"
-                            )
-                          }
-                          className={menuItem}
-                        >
-                          Boost for $19.99
-                        </button>
-                      )}
-                    </>
+                  <button
+                    type="button"
+                    disabled={!!busy}
+                    onClick={() =>
+                      call(
+                        `/api/listings/${l.id}/feature`,
+                        "feature",
+                        "Featured badge added for 7 days.",
+                        "Add the $8 featured badge for 7 days? You'll be taken to Stripe's secure checkout to pay.",
+                        "Feature for $8"
+                      )
+                    }
+                    className={menuItem}
+                  >
+                    {busy === "feature" ? "Opening checkout…" : "Feature for $8"}
+                  </button>
+                  {!l.premium && (
+                    <button
+                      type="button"
+                      disabled={!!busy}
+                      onClick={() =>
+                        call(
+                          `/api/listings/${l.id}/boost`,
+                          "boost",
+                          "Premium boost applied.",
+                          "Add the $19.99 premium boost? You'll be taken to Stripe's secure checkout to pay.",
+                          "Boost for $19.99"
+                        )
+                      }
+                      className={menuItem}
+                    >
+                      {busy === "boost" ? "Opening checkout…" : "Boost for $19.99"}
+                    </button>
                   )}
                 </>
               )}
@@ -273,20 +436,21 @@ function ListingActions({ listing: l, onChange, paidAddons = false }) {
 
 function LandlordDashboard() {
   const { user } = useAuth();
+  const { toast } = useToast();
   const [data, setData] = useState(null);
   const [notifications, setNotifications] = useState(null);
-  const [listFilter, setListFilter] = useState("active");
-  const [paidAddons, setPaidAddons] = useState(false);
-  useEffect(() => {
-    getData("/api/payments/capabilities").then((r) => setPaidAddons(!!r.data?.paidAddons)).catch(() => {});
-  }, []);
+  const [badge, setBadge] = useState(null);
+  const [creditAvailable, setCreditAvailable] = useState(false);
+  const [listFilter, setListFilter] = useState("all");
 
   const load = useCallback(async () => {
-    const [l, i, c, n] = await Promise.all([
+    const [l, i, c, n, credits, badgeData] = await Promise.all([
       getData("/api/my/listings"),
       getData("/api/my/inspections"),
       getData("/api/conversations"),
       getData("/api/notifications"),
+      getData("/api/listing-credits"),
+      user?.role === "agent" ? getData("/api/account/agent-badge") : Promise.resolve({ ok: false, data: null }),
     ]);
     setData({
       listings: l.data?.listings || [],
@@ -294,11 +458,33 @@ function LandlordDashboard() {
       conversations: c.data?.conversations || [],
     });
     setNotifications(n.data || { notifications: [], unread: 0 });
-  }, []);
+    setCreditAvailable(Number(credits.data?.available || 0) > 0);
+    if (badgeData.ok) setBadge(badgeData.data || null);
+  }, [user?.role]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  // Stripe Checkout returns here with ?checkout=success|cancelled. Acknowledge
+  // the return once, clean the URL, and refresh again in case the webhook is
+  // still in flight (the webhook is the source of truth for the benefit).
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const status = params.get("checkout");
+    if (status !== "success" && status !== "cancelled") return;
+    const kind = params.get("kind");
+    window.history.replaceState({}, "", window.location.pathname);
+    if (status === "cancelled") {
+      toast("Checkout cancelled — no charge was made.", "info");
+      return;
+    }
+    const labels = { featured_badge: "featured badge", boost: "premium boost", agent_badge: "agent badge" };
+    toast(`Payment received — activating your ${labels[kind] || "purchase"}. This page will refresh shortly.`, "success");
+    window.setTimeout(() => {
+      load();
+    }, 1800);
+  }, [load, toast]);
 
   if (!data) {
     return (
@@ -314,18 +500,52 @@ function LandlordDashboard() {
   }
 
   const active = data.listings.filter((l) => l.status === "active");
+  const pendingReview = data.listings.filter((l) => l.status === "pending_review" || l.status === "pending");
+  const rejected = data.listings.filter((l) => l.status === "rejected");
   const leased = data.listings.filter((l) => l.status === "leased");
   const views = data.listings.reduce((sum, l) => sum + (l.views || 0), 0);
   const upcoming = data.inspections.filter((i) => i.status === "booked" && i.slotStart > Date.now());
+  // The badge endpoint is authoritative; fall back to the auth user shape when
+  // it isn't available yet.
+  const badgeState = {
+    agentBadge: badge?.agentBadge ?? !!user?.agentBadge,
+    agentBadgeUntil: badge?.agentBadgeUntil ?? user?.agentBadgeUntil ?? null,
+  };
+  const filters = [
+    ["all", `All (${data.listings.length})`],
+    ["active", `Active (${active.length})`],
+    ...(pendingReview.length ? [["pending_review", `Pending review (${pendingReview.length})`]] : []),
+    ...(rejected.length ? [["rejected", `Rejected (${rejected.length})`]] : []),
+    ["leased", `Leased (${leased.length})`],
+  ];
+  const currentFilter = filters.some(([id]) => id === listFilter) ? listFilter : "all";
+  const visibleListings = data.listings.filter((l) =>
+    currentFilter === "all"
+      ? true
+      : currentFilter === "pending_review"
+        ? l.status === "pending_review" || l.status === "pending"
+        : l.status === currentFilter
+  );
 
   return (
     <>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="Active listings" value={active.length} hint={`${data.listings.length} total this cycle`} icon="home" />
+        <StatCard
+          label="Active listings"
+          value={active.length}
+          hint={
+            pendingReview.length
+              ? `${pendingReview.length} awaiting review · ${data.listings.length} total`
+              : `${data.listings.length} total`
+          }
+          icon="home"
+        />
         <StatCard label="Listing views" value={views.toLocaleString("en-AU")} hint="Across all your listings" icon="eye" />
         <StatCard label="Enquiries" value={data.conversations.length} hint="Conversations with renters" icon="message" />
         <StatCard label="Upcoming inspections" value={upcoming.length} hint={upcoming[0] ? `Next: ${new Date(upcoming[0].slotStart).toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short" })}` : "Nothing booked"} icon="calendar" />
       </div>
+
+      {user?.role === "agent" && <AgentBadgeCard badge={badgeState} onReload={load} />}
 
       {notifications?.notifications?.length > 0 && (
         <section className="mt-6 rounded-card bg-paper p-5 shadow-sm">
@@ -366,24 +586,20 @@ function LandlordDashboard() {
           <div>
             <h2 className="font-display text-[22px] font-black tracking-tight text-ink">Your listings</h2>
             <p className="mt-1 text-[13px] text-ink-soft">
-              Active and leased listings. Each listing runs on a 7-day cycle.
+              Review status and expiry at a glance. Each listing runs on a 7-day cycle.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-full border border-line bg-paper p-1" role="tablist" aria-label="Filter listings by status">
-              {[
-                ["active", `Active (${active.length})`],
-                ["leased", `Leased (${leased.length})`],
-                ["all", `All (${data.listings.length})`],
-              ].map(([id, label]) => (
+              {filters.map(([id, label]) => (
                 <button
                   key={id}
                   type="button"
                   role="tab"
-                  aria-selected={listFilter === id}
+                  aria-selected={currentFilter === id}
                   onClick={() => setListFilter(id)}
                   className={`rounded-full px-3 py-1.5 text-[12px] font-semibold transition ${
-                    listFilter === id ? "bg-ink text-white" : "text-ink-soft hover:text-ink"
+                    currentFilter === id ? "bg-ink text-white" : "text-ink-soft hover:text-ink"
                   }`}
                 >
                   {label}
@@ -412,7 +628,7 @@ function LandlordDashboard() {
         ) : (
           <div className="mt-4 overflow-hidden rounded-card border border-line bg-paper">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[1040px] table-fixed text-left">
+              <table className="w-full min-w-[1160px] table-fixed text-left">
                 <caption className="sr-only">Your rental listings</caption>
                 <thead>
                   <tr className="border-b border-line bg-mist/60 text-[11px] font-bold uppercase tracking-[.1em] text-muted">
@@ -420,49 +636,93 @@ function LandlordDashboard() {
                     <th scope="col" className="w-[92px] px-4 py-3 font-bold">Rent</th>
                     <th scope="col" className="w-[118px] px-4 py-3 font-bold">Status</th>
                     <th scope="col" className="w-[64px] px-4 py-3 font-bold">Views</th>
-                    <th scope="col" className="w-[76px] px-4 py-3 font-bold">Cycle</th>
-                    <th scope="col" className="w-[300px] whitespace-nowrap px-4 py-3 text-right font-bold">Actions</th>
+                    <th scope="col" className="w-[170px] px-4 py-3 font-bold">Expiry</th>
+                    <th scope="col" className="w-[360px] whitespace-nowrap px-4 py-3 text-right font-bold">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
-                  {data.listings
-                    .filter((l) => listFilter === "all" || l.status === listFilter)
-                    .map((l) => (
-                    <tr key={l.id} className="align-middle">
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-3">
-                          <ListingPhoto src={firstPhoto(l)} alt="" className="h-12 w-16 shrink-0 rounded-lg object-cover" iconClass="h-5 w-5" />
-                          <div className="min-w-0">
-                            <Link href={`/listing/${l.id}`} className="block truncate text-[13px] font-semibold text-ink hover:text-pink">
-                              {l.title}
-                            </Link>
-                            <p className="mt-0.5 text-[12px] text-muted">
-                              {l.suburb} · {propertyTypeLabel(l.propertyType)} · {l.beds || "Studio"} bed
-                            </p>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="price text-[17px]">{money(l.rentPerWeek)}</span>
-                        <span className="price-suffix">/wk</span>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-wrap items-center gap-1">
-                          <StatusBadge status={l.status} />
-                          {l.premium && <span className="badge-new">Premium</span>}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-[13px] text-ink-soft">{(l.views || 0).toLocaleString("en-AU")}</td>
-                      <td className="px-4 py-3 text-[12px] text-muted">
-                        {l.status === "active" ? `${daysLeft(l.expiresAt)}d left` : timeAgo(l.createdAt)}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-nowrap items-center justify-end">
-                          <ListingActions listing={l} onChange={load} paidAddons={paidAddons} />
-                        </div>
+                  {visibleListings.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-8 text-center text-[13px] text-muted">
+                        No listings in this view.
+                        {currentFilter !== "all" && (
+                          <button
+                            type="button"
+                            onClick={() => setListFilter("all")}
+                            className="ml-1.5 font-bold text-pink hover:text-pink-deep"
+                          >
+                            Show all listings
+                          </button>
+                        )}
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    visibleListings.map((l) => {
+                      const expiry = expiryInfo(l);
+                      const notice = listingStatusNotice(l);
+                      const isPrivate = l.status === "pending_review" || l.status === "pending" || l.status === "rejected";
+                      return (
+                        <tr key={l.id} className="align-middle">
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-3">
+                              <ListingPhoto src={firstPhoto(l)} alt="" className="h-12 w-16 shrink-0 rounded-lg object-cover" iconClass="h-5 w-5" />
+                              <div className="min-w-0">
+                                {isPrivate ? (
+                                  <span className="block truncate text-[13px] font-semibold text-ink">{l.title}</span>
+                                ) : (
+                                  <Link href={`/listing/${l.id}`} className="block truncate text-[13px] font-semibold text-ink hover:text-pink">
+                                    {l.title}
+                                  </Link>
+                                )}
+                                <p className="mt-0.5 text-[12px] text-muted">
+                                  {l.suburb} · {propertyTypeLabel(l.propertyType)} · {l.beds || "Studio"} bed
+                                </p>
+                                {notice && (
+                                  <div className="mt-1 space-y-0.5">
+                                    {notice.map((line, idx) => (
+                                      <p
+                                        key={idx}
+                                        className={`text-[12px] leading-snug ${
+                                          line.tone === "fee"
+                                            ? "font-semibold text-amber"
+                                            : line.tone === "error"
+                                              ? "text-red"
+                                              : "text-ink-soft"
+                                        }`}
+                                      >
+                                        {line.text}
+                                      </p>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className="price text-[17px]">{money(l.rentPerWeek)}</span>
+                            <span className="price-suffix">/wk</span>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <StatusBadge status={l.status} />
+                              {l.premium && <span className="badge-new">Premium</span>}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 text-[13px] text-ink-soft">{(l.views || 0).toLocaleString("en-AU")}</td>
+                          <td className="px-4 py-3 text-[12px] text-muted">
+                            <span className={expiry.soon ? "font-medium text-amber" : l.status === "active" ? "text-ink-soft" : ""}>
+                              {expiry.text}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex flex-nowrap items-center justify-end">
+                              <ListingActions listing={l} onChange={load} creditAvailable={creditAvailable} />
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
@@ -520,10 +780,42 @@ function QuickCard({ title, icon, body, href, cta }) {
   );
 }
 
+function moveInLabel(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ""));
+  const ts = match
+    ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).getTime()
+    : Date.parse(value);
+  return Number.isFinite(ts) ? fmtDate(ts, { weekday: undefined }) : value;
+}
+
+function postBudgetLabel(p) {
+  const min = p.minRentPerWeek;
+  const max = p.maxRentPerWeek;
+  if (min != null && Number(min) < Number(max)) return `${money(min)}–${money(max)}/wk`;
+  return `Up to ${money(max)}/wk`;
+}
+
+function TenantPostBadges({ post }) {
+  return (
+    <>
+      {post.status === "fulfilled" ? (
+        <span className="badge-leased">Fulfilled</span>
+      ) : post.status === "closed" ? (
+        <span className="badge-muted">Closed</span>
+      ) : (
+        <span className="badge-verified">Open</span>
+      )}
+      {post.visibility === "hidden" && <span className="badge-agent">Hidden</span>}
+    </>
+  );
+}
+
 function TenantDashboard() {
   const { user } = useAuth();
   const [data, setData] = useState(null);
+  const [postBusy, setPostBusy] = useState("");
   const { toast } = useToast();
+  const confirm = useConfirm();
 
   const load = useCallback(async () => {
     const [fav, posts, insp, conv, notif] = await Promise.all([
@@ -554,6 +846,35 @@ function TenantDashboard() {
     }
   }
 
+  async function updatePost(id, patch, message) {
+    setPostBusy(id);
+    const r = await api("PATCH", `/api/tenant-posts/${id}`, patch);
+    setPostBusy("");
+    if (r.status >= 200 && r.status < 300) {
+      toast(message, "success");
+      load();
+    } else {
+      toast(r.json?.error || "That request could not be updated.", "error");
+    }
+  }
+
+  async function deletePost(id) {
+    const ok = await confirm(
+      "Delete this request? It will be removed from your dashboard and the public feed. This can't be undone.",
+      { title: "Delete request", confirmLabel: "Delete", cancelLabel: "Cancel" }
+    );
+    if (!ok) return;
+    setPostBusy(id);
+    const r = await api("DELETE", `/api/tenant-posts/${id}`);
+    setPostBusy("");
+    if (r.status >= 200 && r.status < 300) {
+      toast("Request deleted.", "success");
+      load();
+    } else {
+      toast(r.json?.error || "That request could not be deleted.", "error");
+    }
+  }
+
   if (!data) {
     return (
       <>
@@ -572,6 +893,7 @@ function TenantDashboard() {
   }
 
   const upcoming = data.inspections.filter((i) => i.status === "booked" && i.slotStart > Date.now());
+  const activePosts = data.posts.filter((p) => p.status === "active" && p.visibility !== "hidden");
 
   return (
     <>
@@ -579,7 +901,12 @@ function TenantDashboard() {
         <StatCard label="Saved homes" value={data.favourites.length} hint="Your shortlist" icon="heart" />
         <StatCard label="Upcoming inspections" value={upcoming.length} hint="Booked times" icon="calendar" />
         <StatCard label="Conversations" value={data.conversations.length} hint="Messages with owners" icon="message" />
-        <StatCard label="Looking-for posts" value={data.posts.length} hint="Active requests" icon="list" />
+        <StatCard
+          label="Looking-for posts"
+          value={activePosts.length}
+          hint={data.posts.length ? `${data.posts.length} total` : "No requests yet"}
+          icon="list"
+        />
       </div>
 
       <section className="mt-8">
@@ -623,23 +950,82 @@ function TenantDashboard() {
               Your looking-for posts
             </h2>
             <Link href="/dashboard/posts/new" className="text-[12px] font-bold text-pink hover:text-pink-deep">
-              New post
+              Post what I need
             </Link>
           </div>
           {data.posts.length === 0 ? (
             <p className="mt-2 text-[13px] text-ink-soft">
-              Tell landlords what you need. A short post gets replies from verified owners.
+              No requests yet. Tell landlords what you need — a short post gets replies from verified owners.
             </p>
           ) : (
             <ul className="mt-3 divide-y divide-line">
-              {data.posts.map((p) => (
-                <li key={p.id} className="py-2.5">
-                  <p className="text-[13px] font-semibold text-ink">
-                    {p.beds} in {p.suburb} · up to {money(p.maxRentPerWeek)}/wk
-                  </p>
-                  <p className="mt-0.5 line-clamp-1 text-[12px] text-muted">{p.bio}</p>
-                </li>
-              ))}
+              {data.posts.map((p) => {
+                const details = [];
+                if (p.baths) details.push(`${p.baths} bath${p.baths === 1 ? "" : "s"}`);
+                if (p.occupants) details.push(`${p.occupants} occupant${p.occupants === 1 ? "" : "s"}`);
+                if (p.moveInDate) details.push(`Move-in ${moveInLabel(p.moveInDate)}`);
+                const busy = postBusy === p.id;
+                const hidden = p.visibility === "hidden";
+                return (
+                  <li key={p.id} className="py-3 first:pt-0 last:pb-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-[13px] font-semibold text-ink">
+                        {p.beds ? `${p.beds}-bed` : "Studio"} in {p.suburb}
+                      </p>
+                      <TenantPostBadges post={p} />
+                    </div>
+                    <p className="mt-0.5 text-[12px] text-ink-soft">
+                      {postBudgetLabel(p)}
+                      {details.length ? ` · ${details.join(" · ")}` : ""}
+                    </p>
+                    {p.bio && <p className="mt-0.5 line-clamp-1 text-[12px] text-muted">{p.bio}</p>}
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <Link
+                        href={`/dashboard/posts/${p.id}/edit`}
+                        className="btn btn-secondary btn-sm !h-7 !px-2.5 !text-[11px]"
+                      >
+                        Edit
+                      </Link>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          updatePost(
+                            p.id,
+                            { status: p.status === "active" ? "fulfilled" : "active" },
+                            p.status === "active" ? "Marked as fulfilled — congratulations!" : "Request reopened."
+                          )
+                        }
+                        className="btn btn-secondary btn-sm !h-7 !px-2.5 !text-[11px]"
+                      >
+                        {busy ? "…" : p.status === "active" ? "Mark fulfilled" : "Reopen"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          updatePost(
+                            p.id,
+                            { visibility: hidden ? "public" : "hidden" },
+                            hidden ? "Request is visible again." : "Request hidden from the public feed."
+                          )
+                        }
+                        className="btn btn-secondary btn-sm !h-7 !px-2.5 !text-[11px]"
+                      >
+                        {busy ? "…" : hidden ? "Show" : "Hide"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => deletePost(p.id)}
+                        className="btn btn-ghost btn-sm !h-7 !px-2.5 !text-[11px] text-red hover:bg-red-soft"
+                      >
+                        {busy ? "…" : "Delete"}
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
@@ -709,7 +1095,7 @@ function DashboardInner() {
           ) : (
             <Link href="/dashboard/posts/new" className="btn btn-primary btn-sm">
               <Icon name="plus" className="h-4 w-4" />
-              Post what you need
+              Post what I need
             </Link>
           )}
         </div>

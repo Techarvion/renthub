@@ -4,8 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { getData, money } from "@/components/client";
-import { SiteHeader, SiteFooter } from "@/components/site";
+import { getData, money, useAuth } from "@/components/client";
+import { SiteHeader, SiteFooter, postNeedHref, listPropertyHref } from "@/components/site";
 import { Icon, FacebookGlyph } from "@/components/icons";
 import { ListingCard, ListingCardSkeleton, SectionHead } from "@/components/listings";
 import { AdStrip } from "@/components/ads";
@@ -73,7 +73,9 @@ function tenantBedLabel(beds, propertyType) {
   return Number.isFinite(n) && n > 0 ? `${n} bed` : "Studio";
 }
 
-function TenantInquiryRail({ posts }) {
+const POST_NEED_FALLBACK = "/register?role=tenant&next=%2Fdashboard%2Fposts%2Fnew";
+
+function TenantInquiryRail({ posts, needHref }) {
   const list = (posts || []).slice(0, 8);
   const track = list.length > 2 ? [...list, ...list] : list;
   return (
@@ -89,7 +91,7 @@ function TenantInquiryRail({ posts }) {
           <span className="mt-1 flex h-2 w-2 shrink-0 rounded-full bg-green" aria-hidden="true" />
         </div>
         <p className="mt-2 text-[12.5px] leading-relaxed text-muted">
-          What renters are asking for across Sydney. Landlords and agents can reply directly.
+          What renters are asking for across Sydney. Verified landlords can reply directly.
         </p>
 
         {posts === null ? (
@@ -98,9 +100,9 @@ function TenantInquiryRail({ posts }) {
           </div>
         ) : list.length === 0 ? (
           <div className="mt-4 rounded-xl bg-mist p-4">
-            <p className="text-[13px] font-semibold text-ink">No live tenant notices yet.</p>
+            <p className="text-[13px] font-semibold text-ink">No tenant requests yet.</p>
             <p className="mt-1 text-[12px] leading-relaxed text-muted">Post what you are looking for and let landlords come to you.</p>
-            <Link href="/register?role=tenant" className="btn btn-accent btn-sm mt-3 w-full">Post a tenant notice</Link>
+            <Link href={needHref || POST_NEED_FALLBACK} className="btn btn-accent btn-sm mt-3 w-full">Post what I need</Link>
           </div>
         ) : (
           <div className="tenant-rail mt-4 max-h-[430px] overflow-hidden" tabIndex={0} aria-label="Scrolling tenant inquiries">
@@ -108,7 +110,7 @@ function TenantInquiryRail({ posts }) {
               {track.map((post, index) => (
                 <Link
                   key={`${post.id}-${index}`}
-                  href="/enquiries"
+                  href={`/enquiries?post=${encodeURIComponent(post.id)}`}
                   className="mb-2.5 block rounded-xl border border-line bg-mist/60 p-3.5 transition hover:border-pink/40 hover:bg-pink-soft/40"
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -127,8 +129,12 @@ function TenantInquiryRail({ posts }) {
             </div>
           </div>
         )}
-        <Link href="/enquiries" className="mt-4 flex items-center justify-between border-t border-line pt-3 text-[12.5px] font-bold text-ink hover:text-pink">
-          See all tenant inquiries
+        <Link href={needHref || POST_NEED_FALLBACK} className="btn btn-primary btn-sm mt-4 w-full">
+          <Icon name="plus" className="h-4 w-4" />
+          Post what I need
+        </Link>
+        <Link href="/enquiries" className="mt-3 flex items-center justify-between border-t border-line pt-3 text-[12.5px] font-bold text-ink hover:text-pink">
+          See all tenant requests
           <Icon name="arrowRight" className="h-3.5 w-3.5" />
         </Link>
       </div>
@@ -138,6 +144,9 @@ function TenantInquiryRail({ posts }) {
 
 export default function LandingPage() {
   const router = useRouter();
+  const { user, loading } = useAuth();
+  const needHref = postNeedHref(user, loading);
+  const listHref = listPropertyHref(user);
   const { isSaved, toggleSave } = useFavourites();
   const [q, setQ] = useState("");
   const [featured, setFeatured] = useState(null);
@@ -149,12 +158,15 @@ export default function LandingPage() {
   const load = useCallback(async () => {
     setError(false);
     const [f, s, t] = await Promise.all([
-      getData("/api/listings?limit=6&sort=featured"),
+      getData("/api/listings?limit=8&sort=featured"),
       getData("/api/listings?source=facebook&limit=4&sort=newest"),
       getData("/api/tenant-posts?limit=10"),
     ]);
+    // The feed is ordered featured first, then pinned, then newest — show all
+    // live listings (not only paid Featured ones) so the home page never says
+    // "no listings" while listings are live.
     const list = f.data?.listings || [];
-    setFeatured(list.filter((l) => l.featured).slice(0, 8));
+    setFeatured(list.slice(0, 8));
     let fb = s.data?.listings || [];
     if (!fb.length) {
       // Older servers may not support ?source: pick synced rows from the feed.
@@ -274,12 +286,17 @@ export default function LandingPage() {
 
               <div className="mt-5 flex flex-wrap gap-2">
                 <Link href="/browse" className="btn btn-secondary btn-sm">
-                  I&apos;m looking for a rental
+                  Find a rental
                 </Link>
-                <Link href="/register?role=landlord" className="btn btn-primary btn-sm">
-                  I&apos;m listing a rental
-                  <Icon name="arrowRight" className="h-3.5 w-3.5" />
+                <Link href={listHref} className="btn btn-primary btn-sm">
+                  List a Property
                 </Link>
+                {needHref && (
+                  <Link href={needHref} className="btn btn-primary btn-sm">
+                    Post what I need
+                    <Icon name="arrowRight" className="h-3.5 w-3.5" />
+                  </Link>
+                )}
               </div>
 
               <Link
@@ -339,9 +356,9 @@ export default function LandingPage() {
           <div className="container-x grid gap-8 lg:grid-cols-[minmax(0,1fr)_336px] lg:items-start">
             <div className="min-w-0">
             <SectionHead
-              eyebrow="Featured this week"
+              eyebrow="Fresh listings"
               title="Homes worth a look"
-              sub="Picked from the listings added in the last few days. Every one is listed by the landlord or their agent."
+              sub="The newest live listings — featured homes first. Every one is listed by the landlord or their agent."
               action={
                 <div className="flex flex-wrap items-center gap-2">
                   <Link href="/discover" className="btn btn-accent btn-sm">
@@ -378,8 +395,8 @@ export default function LandingPage() {
                 <p className="mt-1 text-sm text-ink-soft">
                   Check back shortly, or be the first to list a place.
                 </p>
-                <Link href="/register?role=landlord" className="btn btn-primary btn-sm mt-5">
-                  I&apos;m listing a rental
+                <Link href={listHref} className="btn btn-primary btn-sm mt-5">
+                  List a Property
                 </Link>
               </div>
             )}
@@ -393,7 +410,7 @@ export default function LandingPage() {
             )}
             </div>
 
-            <TenantInquiryRail posts={tenantPosts} />
+            <TenantInquiryRail posts={tenantPosts} needHref={needHref} />
           </div>
         </section>
 

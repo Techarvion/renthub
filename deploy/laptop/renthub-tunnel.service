@@ -1,0 +1,14 @@
+# Installed as ~/.config/systemd/user/renthub-tunnel.service.
+# The token file is NOT in the repository: /home/logic/.cloudflared/renthub-live.token (0600).
+[Unit]
+Description=Rent Hub Cloudflare tunnel (renthub.arviontech.org)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/home/logic/.local/bin/cloudflared tunnel run --token-file /home/logic/.cloudflared/renthub-live.token
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

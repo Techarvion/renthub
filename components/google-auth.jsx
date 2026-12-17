@@ -15,7 +15,7 @@ function GoogleMark() {
 }
 
 /** Only rendered when the server has Google OAuth credentials configured. */
-export function GoogleAuthButton({ role = "tenant", label = "Continue with Google" }) {
+export function GoogleAuthButton({ role = "tenant", label = "Continue with Google", next = "" }) {
   const [enabled, setEnabled] = useState(false);
   useEffect(() => {
     getData("/api/auth/providers").then((r) => setEnabled(!!r.data?.google)).catch(() => setEnabled(false));
@@ -24,7 +24,7 @@ export function GoogleAuthButton({ role = "tenant", label = "Continue with Googl
   return (
     <>
       <a
-        href={`/api/auth/google/start?role=${encodeURIComponent(role)}`}
+        href={`/api/auth/google/start?role=${encodeURIComponent(role)}${next ? `&next=${encodeURIComponent(next)}` : ""}`}
         className="btn btn-secondary btn-block gap-2.5"
         aria-label={label}
       >

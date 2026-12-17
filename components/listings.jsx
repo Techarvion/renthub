@@ -34,14 +34,20 @@ export function ListingCard({ listing: l, saved = false, onSave, showTime = fals
 
   return (
     <article className={`group relative flex flex-col ${className}`}>
+      {/* The whole card opens the listing (stretched link); the save button sits above it. */}
+      <Link
+        href={`/listing/${l.id}`}
+        aria-label={`View ${l.title}${l.suburb ? `, ${l.suburb}` : ""}`}
+        className="absolute inset-0 z-10 rounded-card focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pink"
+      />
       <div className="relative overflow-hidden rounded-card bg-mist-2">
-        <Link href={`/listing/${l.id}`} aria-label={l.title} className="block">
+        <div className="block">
           <ListingPhoto
             src={firstPhoto(l)}
             alt={l.title ? `${l.title}, ${l.suburb}` : "Rental property"}
             className="aspect-[4/3] w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
           />
-        </Link>
+        </div>
 
         <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between p-3">
           <span className="flex flex-wrap gap-1.5">
@@ -66,7 +72,7 @@ export function ListingCard({ listing: l, saved = false, onSave, showTime = fals
             onClick={() => onSave(l)}
             aria-pressed={saved}
             aria-label={saved ? `Remove ${l.title} from shortlist` : `Save ${l.title} to shortlist`}
-            className={`absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full shadow-sm transition ${
+            className={`absolute right-3 top-3 z-20 flex h-9 w-9 items-center justify-center rounded-full shadow-sm transition ${
               saved ? "bg-pink text-white" : "bg-paper/95 text-ink hover:bg-paper"
             }`}
           >
@@ -79,22 +85,20 @@ export function ListingCard({ listing: l, saved = false, onSave, showTime = fals
         <div className="flex items-baseline gap-1">
           {l.rentPerWeek > 0 ? (
             <>
-              <Link href={`/listing/${l.id}`} className="price text-[26px] leading-none hover:text-pink">
+              <span className="price text-[26px] leading-none transition group-hover:text-pink">
                 {money(l.rentPerWeek)}
-              </Link>
+              </span>
               <span className="price-suffix">/wk</span>
             </>
           ) : (
-            <Link href={`/listing/${l.id}`} className="font-display text-[16px] font-black leading-none text-ink hover:text-pink">
+            <span className="font-display text-[16px] font-black leading-none text-ink transition group-hover:text-pink">
               Rent on application
-            </Link>
+            </span>
           )}
         </div>
 
-        <h3 className="mt-2 line-clamp-2 font-sans text-[15px] font-semibold leading-snug text-ink">
-          <Link href={`/listing/${l.id}`} className="hover:text-pink">
-            {l.title}
-          </Link>
+        <h3 className="mt-2 line-clamp-2 font-sans text-[15px] font-semibold leading-snug text-ink transition group-hover:text-pink">
+          {l.title}
         </h3>
 
         <p className="mt-1 text-[13px] font-medium text-muted">

@@ -5,6 +5,7 @@ import {
   buildSharePayload,
   fbPageConfigured,
   fbPageId,
+  fbPageUrl,
   instagramConfigured,
   instagramToken,
   instagramUserId,
@@ -86,7 +87,8 @@ async function postToInstagram(row, share, base) {
 
 // Owner/admin only: publish a listing to the Facebook Page and/or Instagram
 // business account through the official Graph API. Without credentials this
-// returns a 200 composer fallback (never a 500) so the client can share manually.
+// returns a 200 manual-share fallback (never a 500) so the client can copy the
+// caption and link; it never points the client at the facebook.com home feed.
 export async function POST(req, ctx) {
   const { id } = await ctx.params;
   const { user, response } = await requireUser(req);
@@ -111,7 +113,15 @@ export async function POST(req, ctx) {
 
   if (channel === "facebook_page") {
     if (!fbPageConfigured()) {
-      return ok({ posted: false, configured: false, composerUrl: pageComposerUrl(), caption: share.caption, channel });
+      return ok({
+        posted: false,
+        configured: false,
+        message: "Page posting isn't connected yet. Copy the caption and link and paste them onto the Landlords & Tenants Direct page.",
+        composerUrl: pageComposerUrl(),
+        pageUrl: fbPageUrl(),
+        caption: share.caption,
+        channel,
+      });
     }
     try {
       const postId = await postToFacebookPage(share);

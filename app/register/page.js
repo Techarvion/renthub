@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useAuth } from "@/components/client";
+import { useAuth, safeNextPath } from "@/components/client";
 import { AuthShell } from "@/components/site";
 import { useToast } from "@/components/ui";
 import { Icon } from "@/components/icons";
@@ -36,6 +36,7 @@ function RegisterInner() {
   const { toast } = useToast();
   const params = useSearchParams();
   const initialRole = ["tenant", "landlord", "agent"].includes(params.get("role")) ? params.get("role") : "tenant";
+  const next = params.get("next") || "";
 
   const [form, setForm] = useState({
     role: initialRole,
@@ -44,6 +45,8 @@ function RegisterInner() {
     email: "",
     phone: "",
     company: "",
+    agencyLicence: "",
+    abn: "",
     password: "",
     confirmPassword: "",
   });
@@ -68,6 +71,9 @@ function RegisterInner() {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) e.email = "Enter a valid email address.";
     if (form.password.length < 8) e.password = "Use at least 8 characters.";
     if (form.confirmPassword !== form.password) e.confirmPassword = "Passwords do not match.";
+    if (form.role === "agent" && form.abn.trim() && !/^\d{11}$/.test(form.abn.replace(/[\s-]/g, ""))) {
+      e.abn = "ABN must be 11 digits.";
+    }
     setErrors(e);
     return Object.keys(e).length === 0;
   }
@@ -84,12 +90,14 @@ function RegisterInner() {
       email: form.email.trim(),
       phone: form.phone.trim() || undefined,
       company: form.role === "agent" ? form.company.trim() || undefined : undefined,
+      agencyLicence: form.role === "agent" ? form.agencyLicence.trim() || undefined : undefined,
+      abn: form.role === "agent" ? form.abn.trim() || undefined : undefined,
       password: form.password,
     });
     setBusy(false);
     if (r.ok) {
       toast("Account created. Welcome to Rent Hub.", "success");
-      router.push(r.user.role === "admin" ? "/secure-hq" : "/dashboard");
+      router.push(safeNextPath(next, r.user.role === "admin" ? "/secure-hq" : "/dashboard"));
     } else {
       setError(r.error || "That didn't work. Check the details and try again.");
     }
@@ -146,7 +154,7 @@ function RegisterInner() {
       </fieldset>
 
       <div className="mt-5">
-        <GoogleAuthButton role={form.role} label="Sign up with Google" />
+        <GoogleAuthButton role={form.role} label="Sign up with Google" next={next} />
       </div>
 
       <form onSubmit={submit} className="mt-0" noValidate>
@@ -230,6 +238,34 @@ function RegisterInner() {
           )}
         </div>
 
+        {form.role === "agent" && (
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="reg-licence" className="label">Licence number <span className="font-normal text-muted">(optional)</span></label>
+              <input
+                id="reg-licence"
+                className="input"
+                value={form.agencyLicence}
+                onChange={(e) => set("agencyLicence", e.target.value)}
+                placeholder="e.g. REA 1234567"
+              />
+            </div>
+            <div>
+              <label htmlFor="reg-abn" className="label">ABN <span className="font-normal text-muted">(optional)</span></label>
+              <input
+                id="reg-abn"
+                className={`input ${errors.abn ? "input-error" : ""}`}
+                value={form.abn}
+                onChange={(e) => set("abn", e.target.value)}
+                placeholder="11 digits"
+                inputMode="numeric"
+                aria-invalid={!!errors.abn || undefined}
+              />
+              {errors.abn && <span className="field-error" role="alert">{errors.abn}</span>}
+            </div>
+          </div>
+        )}
+
         <div className="mt-3">
           <label htmlFor="reg-password" className="label">Password</label>
           <input
@@ -271,7 +307,7 @@ function RegisterInner() {
 
       <p className="mt-4 text-center text-[14px] text-ink-soft">
         Already have an account?{" "}
-        <Link href="/login" className="font-semibold text-pink hover:text-pink-deep">
+        <Link href={`/login${next ? `?next=${encodeURIComponent(next)}` : ""}`} className="font-semibold text-pink hover:text-pink-deep">
           Sign in
         </Link>
       </p>

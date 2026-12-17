@@ -57,8 +57,7 @@ class _CreateListingState extends State<CreateListingScreen> {
   List<MusicTrack> _tracks = const [];
   String? _musicTrackId;
   bool _loadingMusic = false;
-  bool _postToFacebook = true;
-  bool _postToInstagram = true;
+  bool _agentReviewRequested = false;
 
   bool _publishing = false;
   String? _publishError;
@@ -360,49 +359,53 @@ class _CreateListingState extends State<CreateListingScreen> {
         'description': _description.text.trim(),
         'photos': _photos.take(maxPhotos).toList(),
         'musicTrackId': _musicTrackId,
-        'postToFacebook': _postToFacebook,
-        'postToInstagram': _postToInstagram,
         'listerType': _listerType,
+        'agentReviewRequested': _agentReviewRequested,
       });
-      var selectedChannels = 0;
-      var postedChannels = 0;
-      final postedNames = <String>[];
-      if (_postToFacebook) {
-        selectedChannels++;
-        try {
-          final social = await api.socialPost(listing.id, 'facebook_page');
-          if (social.posted) {
-            postedChannels++;
-            postedNames.add('Facebook');
-          }
-        } catch (_) {
-          // Listing is live; social fallback is handled by the share sheet.
-        }
-      }
-      if (_postToInstagram) {
-        selectedChannels++;
-        try {
-          final social = await api.socialPost(listing.id, 'instagram');
-          if (social.posted) {
-            postedChannels++;
-            postedNames.add('Instagram');
-          }
-        } catch (_) {
-          // Fall through to the share sheet.
-        }
-      }
       if (!mounted) return;
-      if (postedNames.isNotEmpty) {
-        showToast(context, 'Published and posted to ${postedNames.join(" and ")}.');
+      // Every new listing goes to an admin for approval first; nothing is
+      // posted to social channels until it is live.
+      if (listing.isPendingReview) {
+        showToast(context, 'Submitted for review — an admin will approve it before it goes live.');
+        Navigator.of(context).pushReplacement(
+          appRoute(ListingDetailScreen(listingId: listing.id, preview: listing)),
+        );
+        return;
       }
+      showToast(context, 'Published.');
       Navigator.of(context).pushReplacement(
-        appRoute(ListingDetailScreen(
-          listingId: listing.id,
-          preview: listing,
-          autoShare: selectedChannels > 0 && postedChannels < selectedChannels,
-        )),
+        appRoute(ListingDetailScreen(listingId: listing.id, preview: listing)),
       );
     } on ApiException catch (e) {
+      if (e.code == 'AGENT_SUSPECTED' && mounted) {
+        setState(() {
+          _publishing = false;
+          _step = 2;
+        });
+        final choice = await showDialog<String>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('This looks like an agent listing'),
+            content: Text('\${e.message}\n\nAgent listings are \$8 for 28 days. Choose how to continue:'),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(ctx).pop('cancel'), child: const Text('Cancel')),
+              TextButton(onPressed: () => Navigator.of(ctx).pop('review'), child: const Text('Ask for review')),
+              FilledButton(onPressed: () => Navigator.of(ctx).pop('agent'), child: const Text('Switch to agent listing')),
+            ],
+          ),
+        );
+        if (!mounted) return;
+        if (choice == 'agent') {
+          setState(() {
+            _listerType = 'agent';
+            _publishError = 'Agent listings are \$8 for four weeks. Buy a listing credit, then submit for review.';
+          });
+        } else if (choice == 'review') {
+          setState(() => _agentReviewRequested = true);
+          await _publish();
+        }
+        return;
+      }
       setState(() {
         _publishError = e.isPhotoLimit
             ? 'Maximum 6 photos per listing. Remove one before publishing.'
@@ -483,10 +486,6 @@ class _CreateListingState extends State<CreateListingScreen> {
                     loadingMusic: _loadingMusic,
                     musicTrackId: _musicTrackId,
                     onMusic: (id) => setState(() => _musicTrackId = id),
-                    postToFacebook: _postToFacebook,
-                    postToInstagram: _postToInstagram,
-                    onPostToFacebook: (v) => setState(() => _postToFacebook = v),
-                    onPostToInstagram: (v) => setState(() => _postToInstagram = v),
                     error: _publishError,
                   ),
                 _ => _PhotosStep(
@@ -666,7 +665,7 @@ class _Header extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const labels = ['Photos', 'Details', 'Review & publish'];
+    const labels = ['Photos', 'Details', 'Review & submit'];
     return Container(
       color: Brand.paper,
       padding: const EdgeInsets.fromLTRB(8, 4, 16, 12),
@@ -1105,10 +1104,6 @@ class _ReviewStep extends StatelessWidget {
     required this.loadingMusic,
     required this.musicTrackId,
     required this.onMusic,
-    required this.postToFacebook,
-    required this.postToInstagram,
-    required this.onPostToFacebook,
-    required this.onPostToInstagram,
     required this.error,
   });
 
@@ -1128,10 +1123,6 @@ class _ReviewStep extends StatelessWidget {
   final bool loadingMusic;
   final String? musicTrackId;
   final ValueChanged<String?> onMusic;
-  final bool postToFacebook;
-  final bool postToInstagram;
-  final ValueChanged<bool> onPostToFacebook;
-  final ValueChanged<bool> onPostToInstagram;
   final String? error;
 
   @override
@@ -1140,9 +1131,9 @@ class _ReviewStep extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 26),
       children: [
-        Text('Review & publish', style: T.h2),
+        Text('Review & submit', style: T.h2),
         const SizedBox(height: 6),
-        Text('This is what renters will see. You can edit it any time after publishing.', style: inter(13.5, color: Brand.muted, height: 1.5)),
+        Text('This is what renters will see. An admin approves every new listing before it goes live — you can edit it any time.', style: inter(13.5, color: Brand.muted, height: 1.5)),
         const SizedBox(height: 18),
         Container(
           padding: const EdgeInsets.all(12),
@@ -1202,36 +1193,12 @@ class _ReviewStep extends StatelessWidget {
             ),
           ),
         const SizedBox(height: 22),
-        Text('Also post to', style: T.h3),
-        const SizedBox(height: 8),
-        Container(
-          decoration: BoxDecoration(color: Brand.paper, borderRadius: BorderRadius.circular(Brand.rCard), border: Border.all(color: Brand.line)),
-          child: Column(
-            children: [
-              SwitchListTile(
-                secondary: const FbGlyph(size: 22),
-                title: Text('Facebook group', style: inter(14, weight: FontWeight.w600)),
-                subtitle: Text('Share the caption to the group feed', style: inter(11.5, color: Brand.muted)),
-                value: postToFacebook,
-                onChanged: onPostToFacebook,
-              ),
-              const Hairline(indent: 16, endIndent: 16),
-              SwitchListTile(
-                secondary: const Icon(Icons.camera_alt_outlined, size: 22, color: Brand.ink),
-                title: Text('Instagram', style: inter(14, weight: FontWeight.w600)),
-                subtitle: Text('Copy the caption for a post or story', style: inter(11.5, color: Brand.muted)),
-                value: postToInstagram,
-                onChanged: onPostToInstagram,
-              ),
-            ],
-          ),
-        ),
         const SizedBox(height: 14),
         Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(color: Brand.mist2, borderRadius: BorderRadius.circular(10)),
           child: Text(
-            'By publishing you confirm the photos are yours, the rent is accurate, and the home is available. Fair Trading rules apply.',
+            'By submitting you confirm the photos are yours, the rent is accurate, and the home is available. Fair Trading rules apply. An admin reviews every new listing before it goes live.',
             style: inter(11, color: Brand.inkSoft, height: 1.5),
           ),
         ),
@@ -1275,7 +1242,7 @@ class _BottomBar extends StatelessWidget {
             const SizedBox(width: 10),
             Expanded(
               child: AppButton(
-                label: step == 2 ? 'Publish listing' : 'Continue',
+                label: step == 2 ? 'Submit for review' : 'Continue',
                 icon: step == 2 ? Icons.check_rounded : Icons.arrow_forward_rounded,
                 variant: AppButtonVariant.accent,
                 height: 50,

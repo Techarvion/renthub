@@ -8,6 +8,8 @@ import { useAuth, api, getData, money } from "@/components/client";
 import { useToast, useConfirm } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import { EmptyState, ListingPhoto } from "@/components/listings";
+import { SuburbPicker } from "@/components/suburb-picker";
+import { AMENITIES } from "@/lib/amenities.js";
 
 const TYPES = [
   ["unit", "Unit or apartment"],
@@ -39,67 +41,14 @@ function readDataUrl(file) {
 }
 
 function SuburbField({ value, onChange, invalid, error }) {
-  const [results, setResults] = useState([]);
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    if (value.trim().length < 2) {
-      setResults([]);
-      return;
-    }
-    const t = setTimeout(async () => {
-      const r = await getData(`/api/suburbs?q=${encodeURIComponent(value.trim())}`);
-      if (alive) setResults((r.data?.suburbs || []).slice(0, 8));
-    }, 200);
-    return () => {
-      alive = false;
-      clearTimeout(t);
-    };
-  }, [value]);
   return (
     <div>
       <label htmlFor="edit-suburb" className="label">Suburb</label>
-      <div className="relative">
-        <input
-          id="edit-suburb"
-          className={`input ${invalid ? "input-error" : ""}`}
-          value={value}
-          onChange={(e) => {
-            onChange(e.target.value);
-            setOpen(true);
-          }}
-          onFocus={() => setOpen(true)}
-          onBlur={() => setTimeout(() => setOpen(false), 150)}
-          autoComplete="off"
-          role="combobox"
-          aria-expanded={open && results.length > 0}
-          aria-invalid={invalid || undefined}
-        />
-        {open && results.length > 0 && (
-          <ul role="listbox" className="absolute z-30 mt-1 max-h-56 w-full overflow-auto rounded-input border border-line bg-paper shadow-md">
-            {results.map((s) => (
-              <li key={`${s.name}-${s.postcode}`} role="option" aria-selected={false}>
-                <button
-                  type="button"
-                  onMouseDown={() => {
-                    onChange(s.name);
-                    setOpen(false);
-                  }}
-                  className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-sm hover:bg-mist"
-                >
-                  <span className="font-medium text-ink">{s.name}</span>
-                  <span className="text-xs text-muted">{s.postcode}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      <SuburbPicker id="edit-suburb" value={value} onChange={onChange} invalid={invalid} placeholder="Choose a suburb" />
       {error && <span className="field-error" role="alert">{error}</span>}
     </div>
   );
 }
-
 function EditListingInner() {
   const { id } = useParams();
   const router = useRouter();
@@ -146,6 +95,10 @@ function EditListingInner() {
       address: l.address || "",
       availableDate: l.availableDate || "Available now",
       description: l.description || "",
+      amenities: Array.isArray(l.amenities) ? l.amenities : [],
+      contactName: l.contactName || "",
+      contactPhone: l.contactPhone || "",
+      contactEmail: l.contactEmail || "",
     });
     setPhotos(Array.isArray(l.photos) ? l.photos.filter(Boolean).slice(0, MAX_PHOTOS) : []);
     setMusicTrackId(l.music?.id || "");
@@ -273,6 +226,10 @@ function EditListingInner() {
       description: form.description.trim(),
       photos,
       musicTrackId: musicTrackId || null,
+      amenities: form.amenities,
+      contactName: form.contactName.trim(),
+      contactPhone: form.contactPhone.trim(),
+      contactEmail: form.contactEmail.trim(),
     });
     setBusy("");
     if (r.status >= 200 && r.status < 300) {
@@ -326,7 +283,7 @@ function EditListingInner() {
   return (
     <DashboardShell
       title="Edit listing"
-      subtitle={`${money(listing.rentPerWeek)}/wk · ${listing.suburb} · changes go live immediately`}
+      subtitle={`${money(listing.rentPerWeek)}/wk · ${listing.suburb} · ${listing.status === "rejected" ? "saving resubmits it for admin review" : listing.status === "pending_review" ? "waiting for admin review" : "changes go live immediately"}`}
       actions={
         <Link href="/dashboard" className="btn btn-ghost btn-sm">
           Cancel
@@ -463,6 +420,46 @@ function EditListingInner() {
               aria-invalid={!!errors.description || undefined}
             />
             {errors.description && <span className="field-error" role="alert">{errors.description}</span>}
+          </div>
+
+          <div className="mt-4">
+            <p className="label">Additional features <span className="font-normal text-muted">(optional)</span></p>
+            <p className="hint mb-2">Tick everything that applies — tenants filter on these.</p>
+            <div className="flex flex-wrap gap-2">
+              {AMENITIES.map((a) => {
+                const active = form.amenities.includes(a);
+                return (
+                  <button
+                    key={a}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      set("amenities", active ? form.amenities.filter((x) => x !== a) : [...form.amenities, a])
+                    }
+                    className={`rounded-full border px-3 py-1.5 text-[12.5px] font-semibold transition ${
+                      active ? "border-ink bg-ink text-white" : "border-line bg-paper text-ink-soft hover:border-[#d6d2ca]"
+                    }`}
+                  >
+                    {a}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="mt-4 grid gap-4 sm:grid-cols-3">
+            <div>
+              <label htmlFor="edit-contact-name" className="label">Contact name <span className="font-normal text-muted">(optional)</span></label>
+              <input id="edit-contact-name" className="input" value={form.contactName} onChange={(e) => set("contactName", e.target.value)} placeholder="Shown to tenants" />
+            </div>
+            <div>
+              <label htmlFor="edit-contact-phone" className="label">Contact phone <span className="font-normal text-muted">(optional)</span></label>
+              <input id="edit-contact-phone" className="input" value={form.contactPhone} onChange={(e) => set("contactPhone", e.target.value)} placeholder="04xx xxx xxx" />
+            </div>
+            <div>
+              <label htmlFor="edit-contact-email" className="label">Contact email <span className="font-normal text-muted">(optional)</span></label>
+              <input id="edit-contact-email" type="email" className="input" value={form.contactEmail} onChange={(e) => set("contactEmail", e.target.value)} placeholder="you@example.com" />
+            </div>
           </div>
         </div>
 

@@ -49,10 +49,21 @@ Smoke checks:
 curl -s http://127.0.0.1:3210/api/health
 curl -s http://127.0.0.1:3210/api/listings | head -c 300
 
-# Full API contract suite against the local server (93 checks):
+# Full API contract suite against the local server (108 checks):
 BASE_URL=http://127.0.0.1:3210 \
   QA_PASSWORD='local-demo-pw' QA_ADMIN_PASSWORD='local-admin-pw' \
   npm run verify:api
+
+# Acceptance checks for the Dec 2026 QA feedback round (approval workflow,
+# tenant requests + messaging, agency fee, same-day inspections, share, payments):
+BASE_URL=http://127.0.0.1:3210 \
+  QA_PASSWORD='local-demo-pw' QA_ADMIN_PASSWORD='local-admin-pw' \
+  node qa/scripts/approval-and-requests-check.mjs
+
+# Live hardening / security sweep (against a deployed environment):
+BASE_URL=https://renthub.arviontech.org \
+  QA_PASSWORD=... QA_ADMIN_PASSWORD=... \
+  node qa/scripts/live-security-check.mjs
 ```
 
 Production build locally: `npm run build && npm run start` (same port 3210). For a clean slate: `npm run reset` (deletes the local DB) then seed again.
@@ -127,9 +138,20 @@ node qa/scripts/e2e.mjs            # browser end-to-end (Playwright)
 - **Quick self-host**: root `Dockerfile` + `docker-compose.yml` (single container, port 3210 mapped from 3000, `.env.production` file, volumes for data/uploads).
 - CI: `.github/workflows/web.yml` (build), `mobile.yml` (analyze/test), `android-release.yml` / `ios-release.yml` (signed builds via `RENT_HUB_API_BASE` variable + signing secrets), `docker.yml` (image smoke test), `site-*.yml` (marketing-site checks). Signing keys and store credentials are not in the repo.
 
+## Recent changes — QA feedback round (17 Dec 2026)
+
+- **Listing approvals**: every new listing starts `pending_review` and stays hidden until an admin approves it from **Admin → Listings** (approve / reject with a reason / Rejected view / take-down). Rejected listings can be edited and resubmitted; restore/renew cannot bypass review. Owner preview works for pending/rejected listings.
+- **Admin console**: Listings approvals, Tenant requests moderation (hide/show, fulfilled/closed/reopen/delete) and Payments/transactions (revenue totals + recent payments) views added alongside the existing panels.
+- **Agency fee**: agency-style wording on a landlord account is blocked before publishing (`409 AGENT_SUSPECTED`) and the wizard offers the $8 agent listing or a manual review. Admin agent review can Allow / **Reclassify as agent ($8)** / Remove; reclassified listings stay hidden and approval is blocked (`409 AGENT_FEE_UNPAID`) until the seller pays with a $8 credit via `POST /api/listings/:id/use-credit`.
+- **Tenant requests**: new PRD fields (bathrooms, budget minimum, move-in date, occupants, preferred contact) plus edit / mark fulfilled / reopen / hide / delete on web and API; admin moderation; matching alerts now use a 10 km radius around the requested suburb. Verified (KYC-approved) landlords and admins can **message a tenant from the request** ("Message this tenant" → existing chat, duplicate clicks reuse the conversation); tenants and agents are blocked server-side, unverified landlords get `KYC_REQUIRED`.
+- **Web payments**: Featured, Boost and Agent badge now use hosted **Stripe Checkout** (`/api/listings/:id/feature`, `/boost`, `/api/account/agent-badge`) and the webhook settles the ledger idempotently via `applyPaidCheckout`; the dashboard shows expiry countdown + one-click Renew and an Agent badge card for agents. Mobile PaymentSheet is unchanged. Dev sandbox still settles explicitly when Stripe is absent / `PAYMENTS_ALLOW_SANDBOX=1`; production without Stripe returns `503 PAYMENTS_NOT_CONFIGURED`.
+- **Other fixes**: home shows the newest live listings (featured first); full Sydney suburb dropdown on listing/tenant forms; `/api/ready` is no longer public (admin session or `Authorization: Bearer READY_TOKEN`, anon → 401); nearest-station distance uses geocoded street coordinates (`lib/geocode.js` + `scripts/geocode-listings.mjs` backfill) and no longer prints "0 m away"; listing cards are fully clickable; same listing + same Sydney day second inspection by the same tenant → `409 SAME_DAY_BOOKING`; browse gains a "Distance from suburb" radius filter alongside minimum rent; logged-out visitors no longer call `/api/auth/me`; "Post what I need" entry points on home/header/tenant requests rail plus safe `next` redirects through login/register/Google; FB sync queue rents formatted in dollars and bathroom-optional parsing; cheap-listing auto-report fix; listing amenities/contact/agency details; agent licence/ABN at registration.
+- **Mobile**: Flutter screens updated for tenant requests (new fields, edit/delete/fulfil/hide, message tenant), "Post what I need" entry points and pending-review listing handling. **The 1.2.0 APK on the website is unchanged — rebuild/release the APK to ship these mobile changes.**
+- **Tests**: `npm run verify:api` (108 checks), `qa/scripts/approval-and-requests-check.mjs` (48 checks), `flutter analyze`/`flutter test` (15 passed, 1 skipped), live security sweep (50 checks) all passing.
+
 ## Good places to start (upgrade pointers)
 
-Payments live-mode + web paid add-ons via hosted Checkout; iOS 1.2 parity + store releases; push notifications (FCM) and email/SMS for messages, inspections and payments; saved-search/tenant-post matching alerts; online applications + bond/holding fee + e-sign; agent/landlord CRM with recurring plans; off-site backup + scheduled restore drill; automated test gates in CI.
+Payments live-mode + Stripe webhook registration for the new hosted Checkout add-ons; iOS 1.2 parity + store releases; push notifications (FCM) and email/SMS for messages, inspections and payments (in-app + match alerts exist, email/SMS digests do not); online applications + bond/holding fee + e-sign; agent/landlord CRM with recurring plans; off-site backup + scheduled restore drill; automated test gates in CI; mobile APK release for the QA round changes.
 
 ## Notes for experiments
 

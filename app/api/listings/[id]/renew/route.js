@@ -15,6 +15,19 @@ export async function POST(req, ctx) {
   const row = db.prepare("SELECT * FROM listings WHERE id = ?").get(id);
   if (!row) return fail("Listing not found", 404);
   if (row.landlord_id !== user.id && user.role !== "admin") return fail("Not permitted", 403);
+  // Renewal keeps an approved listing live; it must never be a shortcut around
+  // admin approval for pending/rejected/archived listings.
+  if (user.role !== "admin" && !["active", "leased"].includes(row.status)) {
+    return fail(
+      row.status === "rejected"
+        ? "This listing was rejected. Edit it and resubmit for review from your dashboard."
+        : row.status === "pending_review"
+          ? "This listing is waiting for admin review. It can be renewed once approved."
+          : "Archived listings need to be resubmitted for review before they can go live again.",
+      409,
+      { code: "NEEDS_REVIEW" }
+    );
+  }
 
   const t = now();
   const isAgent = row.lister_type === "agent" || row.listing_plan === AGENT_LISTING_PLAN.id;

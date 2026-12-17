@@ -2,6 +2,9 @@ import { getDb, now, uid, audit } from "@/lib/db.js";
 import { requireRole, readJson, fail, created, ok, publicListing } from "@/lib/http.js";
 import {
   validateListing,
+  validateAmenities,
+  validateListingContact,
+  validateAgencyDetails,
   complianceScan,
   baitPriceScan,
   validateMusicTrackId,
@@ -14,6 +17,7 @@ import { planForLister } from "@/lib/pricing.js";
 import { detectAgentSignals } from "@/lib/agent-detect.js";
 import { sendEmail } from "@/lib/email.js";
 import { sendSms } from "@/lib/sms.js";
+import { geocodeListingAddress } from "@/lib/geocode.js";
 
 export const dynamic = "force-dynamic";
 
@@ -136,8 +140,53 @@ export async function POST(req) {
     description: value.description,
     company: user.company || "",
   });
+
+  // Agency-like wording on a landlord account: stop before publishing and let
+  // the seller choose the paid agent listing ($8 / 28 days) or a manual review.
+  // They must not silently publish agency-style copy as a free landlord listing.
+  const wantsAgentReview = body.agentReviewRequested === true;
+  if (listerType === "landlord" && user.role !== "agent" && agentSignal.flagged && !wantsAgentReview) {
+    return fail(
+      "This looks like an agent listing. Agent listings are $8 for 28 days — pay $8, or ask for a manual review.",
+      409,
+      {
+        code: "AGENT_SUSPECTED",
+        agentReason: agentSignal.reason,
+        options: ["pay_agent", "request_review"],
+        checkoutUrl: "/pricing/agent",
+      }
+    );
+  }
   const agentReviewStatus =
-    listerType === "landlord" && user.role !== "agent" && agentSignal.flagged ? "pending" : "none";
+    listerType === "landlord" && user.role !== "agent" && agentSignal.flagged && wantsAgentReview
+      ? "pending"
+      : "none";
+
+  const amenitiesCheck = validateAmenities(body.amenities);
+  if (amenitiesCheck.error) return fail(amenitiesCheck.error, 422);
+  const contactCheck = validateListingContact(body);
+  if (contactCheck.error) return fail(contactCheck.error, 422);
+  const contact = contactCheck.value;
+
+  // Agent/business details: captured in the listing flow and kept on the agent
+  // account (PRD 4.1/6.2). Only agents can carry agency details.
+  const agencyCheck = validateAgencyDetails(body);
+  if (agencyCheck.error) return fail(agencyCheck.error, 422);
+  const agency = agencyCheck.value;
+
+  // Use the property's own coordinates when we can resolve the street address,
+  // so distances ("Newtown station · 320 m away") are measured from the home,
+  // not from the centre of the suburb. Falls back to the suburb centre.
+  const coords = await geocodeListingAddress({
+    address: value.address,
+    suburb: value.suburb,
+    postcode: value.postcode,
+    centre: { lat: value.lat, lng: value.lng },
+  });
+  if (coords) {
+    value.lat = coords.lat;
+    value.lng = coords.lng;
+  }
 
   const db = getDb();
   const id = uid();
@@ -163,15 +212,16 @@ export async function POST(req) {
   db.exec("BEGIN IMMEDIATE;");
   try {
     db.prepare(
-      `INSERT INTO listings (id, landlord_id, title, property_type, beds, baths, parking, pet_friendly, condition, rent_per_week, bond, suburb, postcode, lat, lng, address, description, photos, available_date, status, featured, premium, pinned, views, created_at, expires_at, source, music_track_id, lister_type, listing_plan, listing_fee_cents, listing_paid_at, agent_review_status, agent_review_reason)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      `INSERT INTO listings (id, landlord_id, title, property_type, beds, baths, parking, pet_friendly, condition, rent_per_week, bond, suburb, postcode, lat, lng, address, description, photos, available_date, status, featured, premium, pinned, views, created_at, expires_at, source, music_track_id, lister_type, listing_plan, listing_fee_cents, listing_paid_at, agent_review_status, agent_review_reason, amenities, contact_name, contact_phone, contact_email)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
     ).run(
       id, user.id, value.title, value.propertyType, value.beds, value.baths, value.parking, value.petFriendly,
       value.condition, value.rentPerWeek, value.bond, value.suburb, value.postcode, value.lat, value.lng,
       value.address, value.description, JSON.stringify(value.photos), value.availableDate,
-      "active", 0, 0, 0, 0, t, expiresAt, "native", music.id,
+      "pending_review", 0, 0, 0, 0, t, expiresAt, "native", music.id,
       listerType, plan.id, plan.amountCents, listerType === "agent" ? t : null,
-      agentReviewStatus, agentReviewStatus === "pending" ? agentSignal.reason : null
+      agentReviewStatus, agentReviewStatus === "pending" ? agentSignal.reason : null,
+      JSON.stringify(amenitiesCheck.value || []), contact.contactName, contact.contactPhone, contact.contactEmail
     );
     if (credit) {
       const consumed = db.prepare(
@@ -179,6 +229,11 @@ export async function POST(req) {
          WHERE id = ? AND status = 'paid'`
       ).run(id, t, credit.id);
       if (consumed.changes !== 1) throw new Error("Agent listing credit could not be consumed");
+    }
+    if (listerType === "agent" && user.role === "agent" && (agency.company || agency.agencyLicence || agency.abn)) {
+      db.prepare(
+        "UPDATE users SET company = COALESCE(?, company), agency_licence = COALESCE(?, agency_licence), abn = COALESCE(?, abn) WHERE id = ?"
+      ).run(agency.company || null, agency.agencyLicence || null, agency.abn || null, user.id);
     }
     db.exec("COMMIT;");
   } catch (e) {
@@ -188,7 +243,7 @@ export async function POST(req) {
 
   if (agentReviewStatus === "pending") {
     const noticeBody =
-      "We noticed wording that looks like a real-estate agency. If this is an agent listing, the fee is $8 for 28 days. An admin will review it.";
+      "Your listing has been submitted for manual review because some wording looks like a real-estate agency. If it is an agent listing, the fee is $8 for 28 days.";
     db.prepare(
       `INSERT INTO notifications (id, user_id, type, title, body, data, read, created_at)
        VALUES (?,?,?,?,?,?,?,?)`
@@ -215,10 +270,18 @@ export async function POST(req) {
     agentReviewStatus,
   });
 
-  // Bait-price detection → queue for admin review without blocking publication.
+  // Bait-price detection → queue for admin review without blocking submission.
+  // reports.reporter_id is NOT NULL, and production admins have generated ids
+  // (u-admin-<timestamp>), never the demo "u-admin"; look up a real admin and
+  // skip the automated report if none exists rather than failing the request.
   if (baitPriceScan(value.rentPerWeek)) {
-    db.prepare(`INSERT INTO reports (id, reporter_id, listing_id, reason, detail, status, created_at) VALUES (?,?,?,?,?,?,?)`)
-      .run(uid(), "u-admin", id, "bait_pricing", `Automated flag: advertised rent $${value.rentPerWeek / 100}/wk is below the Sydney floor.`, "open", t);
+    const reporter = db.prepare("SELECT id FROM users WHERE role='admin' ORDER BY created_at ASC LIMIT 1").get();
+    if (reporter) {
+      db.prepare(`INSERT INTO reports (id, reporter_id, listing_id, reason, detail, status, created_at) VALUES (?,?,?,?,?,?,?)`)
+        .run(uid(), reporter.id, id, "bait_pricing", `Automated flag: advertised rent $${value.rentPerWeek / 100}/wk is below the Sydney floor.`, "open", t);
+    } else {
+      console.warn("[listings] bait-price flag skipped: no admin account to attribute the report to");
+    }
   }
 
   const listing = db.prepare("SELECT * FROM listings WHERE id = ?").get(id);

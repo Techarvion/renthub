@@ -1,12 +1,16 @@
 import { getDb, now, audit } from "@/lib/db.js";
 import { requireUser, fail, ok, publicListing, readJson } from "@/lib/http.js";
+import { getUserFromRequest } from "@/lib/auth.js";
 import { findSuburb } from "@/lib/sydney.js";
+import { geocodeListingAddress } from "@/lib/geocode.js";
 import { LEASED_BUFFER_MS } from "@/lib/scheduler.js";
 import {
   sanitizeText,
   complianceScan,
   validatePhotos,
   validateMusicTrackId,
+  validateAmenities,
+  validateListingContact,
   PROPERTY_TYPES,
   PARKING_OPTIONS,
   CONDITIONS,
@@ -21,8 +25,19 @@ export async function GET(req, ctx) {
   const db = getDb();
   const row = db.prepare("SELECT * FROM listings WHERE id = ?").get(id);
   if (!row) return fail("Listing not found", 404);
-  db.prepare("UPDATE listings SET views = views + 1 WHERE id = ?").run(id);
-  row.views += 1;
+  // Listings waiting for approval (or rejected) are private to the owner and
+  // admins — the public feed and other members must not see them.
+  const publiclyVisible = row.status === "active" || row.status === "leased";
+  if (!publiclyVisible) {
+    const viewer = await getUserFromRequest(req);
+    if (!viewer || (viewer.id !== row.landlord_id && viewer.role !== "admin")) {
+      return fail("Listing not found", 404);
+    }
+  }
+  if (publiclyVisible) {
+    db.prepare("UPDATE listings SET views = views + 1 WHERE id = ?").run(id);
+    row.views += 1;
+  }
   const landlord = db.prepare("SELECT * FROM users WHERE id = ?").get(row.landlord_id);
   return ok({ listing: publicListing(row, landlord) });
 }
@@ -45,22 +60,53 @@ export async function PATCH(req, ctx) {
   // the moderation controls cannot be bypassed by editing an existing listing.
   const fields = [];
   const args = [];
+  const isAdmin = user.role === "admin";
+  let resubmitted = false;
 
-  // Lifecycle status: "active" relists, "leased" starts the 48h leased badge
-  // window, "archived" removes the listing from the feed (soft delete).
+  // Lifecycle status. New listings only go live when an admin approves them,
+  // so an owner can never move a listing to "active" themselves: relisting an
+  // archived/rejected listing (or pressing "resubmit") queues it for review.
   if (body.status !== undefined) {
-    if (!["active", "leased", "archived"].includes(body.status)) {
-      return fail("status must be active|leased|archived", 422);
-    }
-    if (body.status === "active") {
-      fields.push("status = ?, leased_at = NULL, leased_until = NULL");
-      args.push("active");
-    } else if (body.status === "leased") {
-      fields.push("status = ?, leased_at = ?, leased_until = ?");
-      args.push("leased", now(), now() + LEASED_BUFFER_MS);
+    const requested = String(body.status);
+    if (isAdmin) {
+      if (!["active", "leased", "archived", "pending_review", "rejected"].includes(requested)) {
+        return fail("status must be active|leased|archived|pending_review|rejected", 422);
+      }
+      if (requested === "active") {
+        fields.push("status = ?, leased_at = NULL, leased_until = NULL, rejection_reason = NULL, reviewed_by = ?, reviewed_at = ?");
+        args.push("active", user.id, now());
+      } else if (requested === "leased") {
+        fields.push("status = ?, leased_at = ?, leased_until = ?");
+        args.push("leased", now(), now() + LEASED_BUFFER_MS);
+      } else {
+        fields.push("status = ?");
+        args.push(requested);
+      }
     } else {
-      fields.push("status = ?");
-      args.push("archived");
+      if (!["active", "leased", "archived", "pending_review"].includes(requested)) {
+        return fail("status must be active|leased|archived|pending_review", 422);
+      }
+      if (requested === "active") {
+        if (row.status === "active" || row.status === "leased") {
+          fields.push("status = ?, leased_at = NULL, leased_until = NULL");
+          args.push("active");
+        } else {
+          fields.push("status = ?, rejection_reason = NULL, reviewed_by = NULL, reviewed_at = NULL");
+          args.push("pending_review");
+          resubmitted = true;
+        }
+      } else if (requested === "leased") {
+        if (row.status !== "active") return fail("Only active listings can be marked as leased", 409);
+        fields.push("status = ?, leased_at = ?, leased_until = ?");
+        args.push("leased", now(), now() + LEASED_BUFFER_MS);
+      } else if (requested === "archived") {
+        fields.push("status = ?");
+        args.push("archived");
+      } else {
+        fields.push("status = ?, rejection_reason = NULL, reviewed_by = NULL, reviewed_at = NULL");
+        args.push("pending_review");
+        resubmitted = true;
+      }
     }
   }
 
@@ -148,11 +194,63 @@ export async function PATCH(req, ctx) {
     if (!s) return fail("suburb must be a recognised Sydney suburb", 422);
     fields.push("suburb = ?, postcode = ?, lat = ?, lng = ?"); args.push(s.name, s.postcode, s.lat, s.lng);
   }
+  // Re-resolve the property coordinates when the address or suburb changed so
+  // distances use the home, not the suburb centre.
+  if (body.address !== undefined || body.suburb !== undefined) {
+    const nextAddress = sanitizeText(body.address !== undefined ? body.address : row.address);
+    const nextSuburb = findSuburb(body.suburb !== undefined ? body.suburb : row.suburb) || findSuburb(row.suburb);
+    const coords = nextSuburb
+      ? await geocodeListingAddress({
+          address: nextAddress,
+          suburb: nextSuburb.name,
+          postcode: nextSuburb.postcode,
+          centre: { lat: nextSuburb.lat, lng: nextSuburb.lng },
+        })
+      : null;
+    if (coords) {
+      const latIdx = fields.findIndex((f) => f === "suburb = ?, postcode = ?, lat = ?, lng = ?");
+      if (latIdx >= 0) {
+        args[latIdx + 2] = coords.lat;
+        args[latIdx + 3] = coords.lng;
+      } else {
+        fields.push("lat = ?, lng = ?");
+        args.push(coords.lat, coords.lng);
+      }
+    }
+  }
+  if (body.amenities !== undefined) {
+    const a = validateAmenities(body.amenities);
+    if (a.error) return fail(a.error, 422);
+    fields.push("amenities = ?");
+    args.push(JSON.stringify(a.value || []));
+  }
+  if (body.contactName !== undefined || body.contactPhone !== undefined || body.contactEmail !== undefined) {
+    const c = validateListingContact(body);
+    if (c.error) return fail(c.error, 422);
+    if (body.contactName !== undefined) { fields.push("contact_name = ?"); args.push(c.value.contactName); }
+    if (body.contactPhone !== undefined) { fields.push("contact_phone = ?"); args.push(c.value.contactPhone); }
+    if (body.contactEmail !== undefined) { fields.push("contact_email = ?"); args.push(c.value.contactEmail); }
+  }
+
+  // Editing a rejected listing resubmits it to the admin queue. Owners cannot
+  // edit their way past moderation.
+  const CONTENT_KEYS = [
+    "title", "description", "address", "availableDate", "rentPerWeek", "bond", "propertyType",
+    "parking", "condition", "petFriendly", "beds", "baths", "photos", "musicTrackId", "suburb",
+    "amenities", "contactName", "contactPhone", "contactEmail",
+  ];
+  const contentEdited = CONTENT_KEYS.some((k) => body[k] !== undefined);
+  if (!isAdmin && row.status === "rejected" && contentEdited && !fields.some((f) => f.startsWith("status"))) {
+    fields.push("status = ?, rejection_reason = NULL, reviewed_by = NULL, reviewed_at = NULL");
+    args.push("pending_review");
+    resubmitted = true;
+  }
+
   if (!fields.length) return ok({ listing: publicListing(row, user) });
   db.prepare(`UPDATE listings SET ${fields.join(", ")} WHERE id = ?`).run(...args, id);
-  audit(user.id, "listing.update", "listing", id);
+  audit(user.id, resubmitted ? "listing.resubmit" : "listing.update", "listing", id, { resubmitted });
   const updated = db.prepare("SELECT * FROM listings WHERE id = ?").get(id);
-  return ok({ listing: publicListing(updated, user) });
+  return ok({ listing: publicListing(updated, user), resubmitted });
 }
 
 // DELETE is a soft archive: the listing leaves the feed immediately but the

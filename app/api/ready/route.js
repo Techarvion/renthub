@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { getDb } from "@/lib/db.js";
+import { getUserFromRequest } from "@/lib/auth.js";
+import { unauthorized } from "@/lib/http.js";
 import { stripeConfigured } from "@/lib/stripe.js";
 import { emailConfigured } from "@/lib/email.js";
 import { googleConfigured } from "@/lib/google.js";
@@ -10,11 +13,30 @@ import { ok, fail } from "@/lib/http.js";
 
 export const dynamic = "force-dynamic";
 
+function tokenMatches(provided, expected) {
+  if (!expected || !provided) return false;
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 /**
  * Operational readiness (not a liveness probe). It reports only booleans and
- * counts, never env values or secrets. Use /api/health for the container check.
+ * counts, never env values or secrets — and only to an admin session or the
+ * monitoring service (Authorization: Bearer <READY_TOKEN>). Use the public
+ * /api/health for the container liveness check.
  */
-export async function GET() {
+export async function GET(req) {
+  const header = String(req?.headers?.get("authorization") || "");
+  const bearer = header.replace(/^Bearer\s+/i, "").trim();
+  const monitorToken = String(process.env.READY_TOKEN || process.env.MONITORING_TOKEN || "").trim();
+  let allowed = tokenMatches(bearer, monitorToken);
+  if (!allowed) {
+    const viewer = await getUserFromRequest(req);
+    allowed = viewer?.role === "admin" && !viewer.suspended;
+  }
+  if (!allowed) return unauthorized("Readiness requires an admin session or a monitoring token");
+
   const checks = {};
   try {
     const db = getDb();

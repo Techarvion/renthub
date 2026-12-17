@@ -76,8 +76,10 @@ const evilGet = await api('GET', '/api/listings', { headers: { Origin: 'https://
 ck('CORS GET from evil origin not echoed', !(evilGet.headers.get('access-control-allow-origin') || '').includes('evil.example'));
 
 console.log('\nINFO LEAK');
-const ready = await api('GET', '/api/ready');
-ck('ready has no secret values', !/sk_|rk_test|whsec_|re_[a-zA-Z0-9]|GOCSPX|dop_v1|TWILIO_AUTH|JWT_SECRET=/i.test(ready.text));
+const readyAnon = await api('GET', '/api/ready');
+ck('ready is not public (401 without admin/monitor auth)', readyAnon.status === 401);
+const ready = await api('GET', '/api/ready', { token: admin.token });
+ck('ready (admin) has no secret values', !/sk_|rk_test|whsec_|re_[a-zA-Z0-9]|GOCSPX|dop_v1|TWILIO_AUTH|JWT_SECRET=/i.test(ready.text));
 const health = await api('GET', '/api/health');
 ck('health minimal', health.status === 200 && !/env|secret|password/i.test(health.text));
 const notFound = await api('GET', '/api/does-not-exist-xyz');

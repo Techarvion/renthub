@@ -21,6 +21,23 @@ export async function POST(req) {
   const clash = db.prepare("SELECT id FROM inspections WHERE listing_id = ? AND slot_start = ? AND status='booked'").get(listing.id, slotStart);
   if (clash) return fail("That slot has just been booked. Please pick another.", 409);
 
+  // One inspection per listing per tenant per day (Sydney local date). A tenant
+  // can still book a different day, or cancel the existing booking and rebook.
+  const sydneyDay = (ts) =>
+    new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ts));
+  const day = sydneyDay(slotStart);
+  const sameListingDay = db
+    .prepare("SELECT slot_start FROM inspections WHERE listing_id = ? AND tenant_id = ? AND status = 'booked'")
+    .all(listing.id, user.id)
+    .some((row) => sydneyDay(row.slot_start) === day);
+  if (sameListingDay) {
+    return fail(
+      "You already have an inspection booked for this listing that day. Cancel it first or pick another day.",
+      409,
+      { code: "SAME_DAY_BOOKING" }
+    );
+  }
+
   const id = uid();
   db.prepare(
     "INSERT INTO inspections (id, listing_id, tenant_id, landlord_id, slot_start, slot_end, status, created_at) VALUES (?,?,?,?,?,?,?,?)"

@@ -55,9 +55,14 @@ export async function POST(req) {
   } else if (body.tenantPostId) {
     const post = db.prepare("SELECT * FROM tenant_posts WHERE id = ?").get(body.tenantPostId);
     if (!post) return fail("Post not found", 404);
-    if (user.role === "tenant" && post.tenant_id !== user.id) return fail("Tenants cannot contact other tenants", 403);
+    if (user.role === "tenant") return fail("Tenants cannot message tenant requests", 403, { code: "TENANT_NOT_ALLOWED" });
     if (user.role === "agent" && !user.agent_subscribed) {
       return fail("Real estate agents must subscribe before contacting tenant leads", 403, { code: "AGENT_PAYWALL" });
+    }
+    // "Only verified owners can message you": landlords must have an approved
+    // identity check before contacting a tenant request (agents are gated above).
+    if (user.role === "landlord" && user.kyc_status !== "approved") {
+      return fail("Verify your identity first — only verified landlords can message tenants.", 403, { code: "KYC_REQUIRED" });
     }
     landlordId = user.id;
     tenantId = post.tenant_id;

@@ -295,6 +295,19 @@ class ApiClient {
     return TenantPost.fromJson((d['post'] as Map).cast<String, dynamic>());
   }
 
+  /// All of the signed-in tenant's requests, including fulfilled and closed.
+  Future<List<TenantPost>> myTenantPosts() async {
+    final d = await _request('GET', '/api/my/tenant-posts');
+    return (d['posts'] as List? ?? const []).map((e) => TenantPost.fromJson((e as Map).cast<String, dynamic>())).toList();
+  }
+
+  Future<TenantPost> updateTenantPost(String id, Map<String, dynamic> payload) async {
+    final d = await _request('PATCH', '/api/tenant-posts/$id', body: payload);
+    return TenantPost.fromJson((d['post'] as Map).cast<String, dynamic>());
+  }
+
+  Future<void> deleteTenantPost(String id) => _request('DELETE', '/api/tenant-posts/$id');
+
   // ── Saved searches ──────────────────────────────────────────────────────
   Future<void> saveSearch(Map<String, dynamic> filters) =>
       _request('POST', '/api/saved-searches', body: {'filters': filters});

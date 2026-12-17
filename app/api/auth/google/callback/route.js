@@ -64,7 +64,13 @@ export async function GET(req) {
     db.prepare("UPDATE users SET last_login_at = ?, email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?").run(loginAt, loginAt, user.id);
     audit(user.id, created ? "auth.register_google" : "auth.login_google", "user", user.id, { ip: clientIp(req), provider: "google" });
     const token = await signToken({ sub: user.id, role: user.role, sv: Number(user.session_version || 0) });
-    const target = user.role === "admin" ? "/secure-hq" : "/dashboard";
+    const fallback = user.role === "admin" ? "/secure-hq" : "/dashboard";
+    const next = (() => {
+      const n = String(stored.next || "").trim();
+      if (!n || !n.startsWith("/") || n.startsWith("//") || n.includes("://") || n.includes("\\")) return null;
+      return n.slice(0, 300);
+    })();
+    const target = next || fallback;
     const res = NextResponse.redirect(new URL(target, origin));
     setSessionCookie(res, token);
     return clearOauthCookie(res);

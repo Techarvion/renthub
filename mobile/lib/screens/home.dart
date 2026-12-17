@@ -11,7 +11,9 @@ import '../widgets/brand.dart';
 import '../widgets/common.dart';
 import '../widgets/listing_card.dart';
 import 'auth.dart';
+import 'enquiries.dart';
 import 'listing_wizard.dart';
+import 'shell.dart';
 import 'saved.dart';
 import 'listing_detail.dart';
 import 'notifications.dart';
@@ -161,6 +163,33 @@ class HomeScreenState extends State<HomeScreen> {
     Navigator.of(context).push(appRoute(const CreateListingScreen()));
   }
 
+  Future<void> _openPostNeed() async {
+    final state = context.read<AppState>();
+    if (!state.isLoggedIn) {
+      Navigator.of(context).push(appRoute(const AuthScreen(
+        mode: AuthMode.register,
+        role: 'tenant',
+        next: RootShell(initialIndex: 3, autoComposeTenantRequest: true),
+      )));
+      return;
+    }
+    if (!state.canPostNeed) {
+      showToast(context, 'Tenant requests are for tenant accounts only.');
+      return;
+    }
+    final created = await showModalBottomSheet<TenantPost>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Brand.paper,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (_) => const TenantRequestSheet(),
+    );
+    if (created != null && mounted) {
+      showToast(context, 'Your tenant request is live. Verified landlords can now message you.');
+      widget.onOpenTab?.call(3);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
@@ -208,7 +237,7 @@ class HomeScreenState extends State<HomeScreen> {
             const SizedBox(height: 16),
             _SwipeCta(onTap: _openSwipe),
             const SizedBox(height: 8),
-            _NoticesCta(onTap: () => widget.onOpenTab?.call(3)),
+            _NoticesCta(onTap: () => widget.onOpenTab?.call(3), onPost: _openPostNeed, canPost: state.canPostNeed),
             const SizedBox(height: 22),
             if (_loading)
               const _HomeSkeleton()
@@ -281,6 +310,10 @@ class HomeScreenState extends State<HomeScreen> {
                 ],
               ],
               const SizedBox(height: 8),
+              if (state.canPostNeed) ...[
+                _PostNeedCta(onTap: _openPostNeed),
+                const SizedBox(height: 4),
+              ],
               _ListCta(canList: state.isLoggedIn && state.canList, onTap: _openCreate),
             ],
           ],
@@ -595,7 +628,7 @@ class _ListCta extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('List a rental.\nKeep the fees.', style: archivo(27, weight: FontWeight.w900, em: -0.03, height: 1.02, color: Brand.paper)),
+          Text('List a property.\nKeep the fees.', style: archivo(27, weight: FontWeight.w900, em: -0.03, height: 1.02, color: Brand.paper)),
           const SizedBox(height: 10),
           Text(
             'Owners save \$4,000–\$5,000 a year in letting fees. Post it yourself in about five minutes.',
@@ -603,7 +636,7 @@ class _ListCta extends StatelessWidget {
           ),
           const SizedBox(height: 18),
           AppButton(
-            label: canList ? 'List a rental' : 'List a rental',
+            label: 'List a Property',
             icon: Icons.add_rounded,
             variant: AppButtonVariant.accent,
             expand: false,
@@ -645,9 +678,46 @@ class _HomeSkeleton extends StatelessWidget {
   }
 }
 
-class _NoticesCta extends StatelessWidget {
-  const _NoticesCta({required this.onTap});
+class _PostNeedCta extends StatelessWidget {
+  const _PostNeedCta({required this.onTap});
   final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(color: Brand.pink, borderRadius: BorderRadius.circular(Brand.rHero)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Post what I need.\nLet landlords find you.', style: archivo(27, weight: FontWeight.w900, em: -0.03, height: 1.02, color: Brand.paper)),
+          const SizedBox(height: 10),
+          Text(
+            'Tell Sydney landlords what you are looking for in 40 words. Verified owners message you directly.',
+            style: inter(13.5, height: 1.5, color: Brand.paper.withValues(alpha: 0.85)),
+          ),
+          const SizedBox(height: 18),
+          AppButton(
+            label: 'Post what I need',
+            icon: Icons.add_rounded,
+            variant: AppButtonVariant.secondary,
+            expand: false,
+            height: 48,
+            small: true,
+            onPressed: onTap,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NoticesCta extends StatelessWidget {
+  const _NoticesCta({required this.onTap, required this.onPost, required this.canPost});
+  final VoidCallback onTap;
+  final VoidCallback onPost;
+  final bool canPost;
 
   @override
   Widget build(BuildContext context) {
@@ -678,12 +748,24 @@ class _NoticesCta extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('I’m a Tenant making Enquiries', style: inter(13.5, weight: FontWeight.w700, color: Brand.ink)),
-                      Text('Post a 40-word notice to landlords and agents.', style: inter(11, color: Brand.inkSoft)),
+                      Text('Tenant requests', style: inter(13.5, weight: FontWeight.w700, color: Brand.ink)),
+                      Text('See what renters are asking for across Sydney.', style: inter(11, color: Brand.inkSoft)),
                     ],
                   ),
                 ),
-                const Icon(Icons.arrow_forward_rounded, size: 18, color: Brand.pinkDeep),
+                if (canPost)
+                  TextButton(
+                    onPressed: onPost,
+                    style: TextButton.styleFrom(
+                      foregroundColor: Brand.pinkDeep,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      minimumSize: const Size(0, 34),
+                      textStyle: inter(12, weight: FontWeight.w800),
+                    ),
+                    child: const Text('Post'),
+                  )
+                else
+                  const Icon(Icons.arrow_forward_rounded, size: 18, color: Brand.pinkDeep),
               ],
             ),
           ),

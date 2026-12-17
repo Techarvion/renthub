@@ -1,0 +1,9 @@
+[Unit]
+Description=Rent Hub verified SQLite backup
+After=renthub-app.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/logic/tenant
+Environment=PATH=/home/logic/.local/share/mise/installs/node/latest/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/logic/.local/share/mise/installs/node/latest/bin/node scripts/backup.mjs

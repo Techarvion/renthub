@@ -41,6 +41,14 @@ export async function getData(path) {
   return { ok, status: r.status, data, error: r.json?.error || (ok ? null : "Could not load"), json: r.json };
 }
 
+// Login/register redirect target: only same-site relative paths are allowed
+// (never an absolute URL or protocol-relative "//evil.example").
+export function safeNextPath(raw, fallback = "/dashboard") {
+  const s = String(raw || "").trim();
+  if (!s || !s.startsWith("/") || s.startsWith("//") || s.includes("://") || s.includes("\\")) return fallback;
+  return s.slice(0, 300);
+}
+
 /* ----------------------------- formatting ------------------------------ */
 // Rent is stored in cents per week; the product shows whole dollars.
 export const money = (cents) => `$${Math.round((Number(cents) || 0) / 100).toLocaleString("en-AU")}`;
@@ -126,6 +134,16 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   const refresh = useCallback(async () => {
+    // Logged-out visitors have neither cookie. rh_session is HttpOnly and
+    // rh_csrf is the readable companion set/cleared with it, so when that is
+    // absent there is no session to check — skip /api/auth/me instead of
+    // logging a 401 in the console on every public page.
+    const hasSessionHint = typeof document !== "undefined" && /(?:^|; )rh_csrf=/.test(document.cookie);
+    if (typeof document !== "undefined" && !hasSessionHint) {
+      setUser(null);
+      setLoading(false);
+      return;
+    }
     const { status, json } = await api("GET", "/api/auth/me");
     setUser(status === 200 ? json?.data?.user || null : null);
     setLoading(false);

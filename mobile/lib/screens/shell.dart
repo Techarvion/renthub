@@ -12,7 +12,13 @@ import 'profile.dart';
 
 /// Signed-in container: Home · Browse · Saved · Messages · Profile.
 class RootShell extends StatefulWidget {
-  const RootShell({super.key, this.initialIndex = 0, this.homeRevealSynced = false, this.qaDiscoverSaved = false});
+  const RootShell({
+    super.key,
+    this.initialIndex = 0,
+    this.homeRevealSynced = false,
+    this.qaDiscoverSaved = false,
+    this.autoComposeTenantRequest = false,
+  });
   final int initialIndex;
 
   /// QA-only: home feed opens scrolled to the Facebook-group section.
@@ -20,6 +26,10 @@ class RootShell extends StatefulWidget {
 
   /// QA-only: Discover opens resting in a right-swipe (saved) state.
   final bool qaDiscoverSaved;
+
+  /// After signing in as a tenant, open the "Post what I need" form once the
+  /// Tenant requests tab has loaded. Used by the "Post what I need" entry points.
+  final bool autoComposeTenantRequest;
 
   @override
   State<RootShell> createState() => _RootShellState();
@@ -60,9 +70,9 @@ class _RootShellState extends State<RootShell> {
           HomeScreen(key: _homeKey, onOpenTab: _select, qaRevealSynced: widget.homeRevealSynced),
           BrowseScreen(key: _browseKey),
           DiscoverScreen(key: _discoverKey, qaShowSaved: widget.qaDiscoverSaved, onOpenBrowse: () => _select(1)),
-          EnquiriesScreen(key: _enquiriesKey),
+          EnquiriesScreen(key: _enquiriesKey, autoCompose: widget.autoComposeTenantRequest),
           MessagesScreen(key: _messagesKey),
-          const ProfileScreen(),
+          ProfileScreen(onOpenTab: _select),
         ],
       ),
       bottomNavigationBar: DecoratedBox(
@@ -83,7 +93,7 @@ class _RootShellState extends State<RootShell> {
                 selectedIcon: _SwipeTabIcon(active: true),
                 label: 'Swipe',
               ),
-              const NavigationDestination(icon: Icon(Icons.group_outlined), selectedIcon: Icon(Icons.group_rounded), label: 'Notices'),
+              const NavigationDestination(icon: Icon(Icons.group_outlined), selectedIcon: Icon(Icons.group_rounded), label: 'Tenant requests'),
               NavigationDestination(
                 icon: unread > 0
                     ? Badge(

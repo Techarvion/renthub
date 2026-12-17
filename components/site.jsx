@@ -8,21 +8,36 @@ import { useAuth, fullName } from "@/components/client";
 import { Brand, BrandImage } from "@/components/brand";
 import { Icon } from "@/components/icons";
 
-const NAV = [
-  { href: "/browse", label: "Rent" },
-  { href: "/#how", label: "How it works" },
-  { href: "/discover", label: "Discover", icon: "heart" },
-  { href: "/enquiries", label: "Tenant notices" },
-  { href: "/#pricing", label: "Pricing" },
-  { href: "/advertise", label: "Advertise" },
-  { href: "/#synced", label: "Facebook group" },
-];
+// "Post what I need" is the tenant-request action (PRD 1.1/5.1/FR-04): logged
+// out → sign up as a tenant then land on the form; a signed-in tenant → form;
+// landlords/agents/admins don't see it (a tenant request belongs to tenants).
+export function postNeedHref(user, loading = false) {
+  if (loading) return null;
+  if (!user) return "/register?role=tenant&next=%2Fdashboard%2Fposts%2Fnew";
+  if (user.role === "tenant") return "/dashboard/posts/new";
+  return null;
+}
+
+export function listPropertyHref(user) {
+  if (user && ["landlord", "agent", "admin"].includes(user.role)) return "/dashboard/listings/new";
+  return "/register?role=landlord";
+}
 
 export function SiteHeader() {
   const { user, loading } = useAuth();
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const nav = [
+    { href: "/browse", label: "Find a Rental" },
+    { href: listPropertyHref(user), label: "List a Property" },
+    { href: "/enquiries", label: "Tenant requests" },
+    { href: "/#how", label: "How it works" },
+    { href: "/discover", label: "Discover", icon: "heart" },
+    { href: "/#pricing", label: "Pricing" },
+    { href: "/#synced", label: "Facebook group" },
+  ];
+  const needHref = postNeedHref(user, loading);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8);
@@ -47,9 +62,9 @@ export function SiteHeader() {
         </Link>
 
         <nav aria-label="Main" className="hidden items-center gap-1 xl:flex">
-          {NAV.map((n) => (
+          {nav.map((n) => (
             <Link
-              key={n.href}
+              key={n.label}
               href={n.href}
               className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[14px] font-semibold transition hover:bg-mist ${
                 n.href === "/discover" ? "text-ink" : "text-ink-soft"
@@ -76,9 +91,13 @@ export function SiteHeader() {
               Log in
             </Link>
           )}
-          <Link href="/register?role=landlord" className="btn btn-primary btn-sm px-4 sm:h-11 sm:px-5">
-            <span className="sm:hidden">List a rental</span>
-            <span className="hidden sm:inline">List a rental</span>
+          {needHref && (
+            <Link href={needHref} className="btn btn-secondary btn-sm hidden sm:inline-flex">
+              Post what I need
+            </Link>
+          )}
+          <Link href={listPropertyHref(user)} className="btn btn-primary btn-sm px-4 sm:h-11 sm:px-5">
+            List a Property
           </Link>
           <button
             type="button"
@@ -95,8 +114,8 @@ export function SiteHeader() {
       {open && (
         <div className="border-t border-line bg-paper xl:hidden">
           <nav aria-label="Mobile" className="container-x flex flex-col py-3">
-            {NAV.map((n) => (
-              <Link key={n.href} href={n.href} className="flex items-center gap-2 rounded-xl px-3 py-3 text-[15px] font-semibold text-ink">
+            {nav.map((n) => (
+              <Link key={n.label} href={n.href} className="flex items-center gap-2 rounded-xl px-3 py-3 text-[15px] font-semibold text-ink">
                 {n.icon && <Icon name={n.icon} className="h-4 w-4 fill-current text-pink" />}
                 {n.label}
               </Link>
@@ -111,9 +130,16 @@ export function SiteHeader() {
                 Log in
               </Link>
             )}
-            <Link href="/register" className="mt-2 mb-1 rounded-full bg-ink px-4 py-3 text-center text-[15px] font-bold text-white">
-              Create a free account
-            </Link>
+            {needHref ? (
+              <Link href={needHref} className="mt-2 mb-1 rounded-full bg-ink px-4 py-3 text-center text-[15px] font-bold text-white">
+                Post what I need
+              </Link>
+            ) : null}
+            {!user ? (
+              <Link href="/register" className="mb-1 mt-2 rounded-full border border-line px-4 py-3 text-center text-[15px] font-bold text-ink">
+                Create a free account
+              </Link>
+            ) : null}
           </nav>
         </div>
       )}
@@ -135,8 +161,9 @@ export function SiteFooter() {
         <FooterCol
           title="Rent"
           links={[
-            ["Browse rentals", "/browse"],
-            ["Tenant notices", "/enquiries"],
+            ["Find a rental", "/browse"],
+            ["Tenant requests", "/enquiries"],
+            ["Post what I need", "/register?role=tenant&next=%2Fdashboard%2Fposts%2Fnew"],
             ["Saved homes", "/dashboard"],
             ["Inspections", "/dashboard/inspections"],
             ["Messages", "/dashboard/messages"],
@@ -145,7 +172,7 @@ export function SiteFooter() {
         <FooterCol
           title="List"
           links={[
-            ["I'm listing a rental", "/register?role=landlord"],
+            ["List a Property", "/register?role=landlord"],
             ["For agents", "/register?role=agent"],
             ["Pricing", "/#pricing"],
             ["How it works", "/#how"],

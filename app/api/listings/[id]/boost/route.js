@@ -1,13 +1,24 @@
 import { getDb, now, audit, uid } from "@/lib/db.js";
 import { requireUser, fail, ok, publicListing } from "@/lib/http.js";
-import { adapters } from "@/lib/adapters.js";
+import { createCheckoutSession, stripeConfigured } from "@/lib/stripe.js";
+import { addonFor, applySandboxAddon } from "@/lib/mobile-payments.js";
 
 export const dynamic = "force-dynamic";
 
-const BOOST_CENTS = 1999; // $19.99 Premium Boost + SMS blast
+// $19.99 Premium Boost (featured + top-of-feed), paid through hosted Stripe
+// Checkout on the web. The boost is granted by the webhook only after Stripe
+// confirms payment; the dev sandbox settles the pending row immediately when
+// Stripe is absent.
+const KIND = "boost";
 
-// Two-step purchase: create a payment intent, confirm it, and only then grant
-// the premium flag. A declined or unconfirmed payment never boosts the listing.
+function baseUrl(req) {
+  return String(process.env.APP_URL || req.nextUrl.origin).replace(/\/+$/, "");
+}
+
+function sandboxAllowed() {
+  return process.env.PAYMENTS_ALLOW_SANDBOX === "1" || process.env.NODE_ENV !== "production";
+}
+
 export async function POST(req, ctx) {
   const { id } = await ctx.params;
   const { user, response } = await requireUser(req);
@@ -17,36 +28,56 @@ export async function POST(req, ctx) {
   if (!row) return fail("Listing not found", 404);
   if (row.landlord_id !== user.id && user.role !== "admin") return fail("Not permitted", 403);
 
-  const description = `Premium Boost: ${row.title}`;
-  const payment = db.prepare(
-    "INSERT INTO payments (id, user_id, listing_id, kind, amount_cents, currency, provider, intent_id, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
-  );
-
-  const create = await adapters.payments.createCharge({
-    userId: user.id,
-    amountCents: BOOST_CENTS,
-    description,
-    metadata: { listingId: id, kind: "boost" },
-  });
-  const ledgerId = uid();
-  payment.run(ledgerId, user.id, id, "boost", BOOST_CENTS, "aud", create.provider, create.intentId, create.status, now(), now());
-
-  let charge;
-  try {
-    charge = await adapters.payments.confirmCharge({
-      intentId: create.intentId,
-      paymentMethod: process.env.PAYMENT_TEST_METHOD || "pm_card_visa",
-    });
-  } catch (e) {
-    const failedStatus = e.status === 402 ? "failed" : "error";
-    db.prepare("UPDATE payments SET status = ?, updated_at = ? WHERE id = ?").run(failedStatus, now(), ledgerId);
-    audit(user.id, "listing.boost", "listing", id, { provider: create.provider, amountCents: BOOST_CENTS, intent: create.intentId, status: failedStatus });
-    return fail(e.code === "card_declined" ? "Your card was declined. The listing was not boosted and no charge was made." : "Payment could not be completed. The listing was not boosted.", 402, { code: "PAYMENT_FAILED" });
+  const rule = addonFor(KIND);
+  const stripe = stripeConfigured();
+  if (!stripe && !sandboxAllowed()) {
+    return fail("Payments are not configured. Add Stripe credentials before selling boosts.", 503, { code: "PAYMENTS_NOT_CONFIGURED" });
   }
 
-  db.prepare("UPDATE payments SET status = ?, updated_at = ?, intent_id = ? WHERE id = ?").run(charge.status, now(), charge.intent, ledgerId);
-  db.prepare("UPDATE listings SET premium=1, featured=1, pinned=0 WHERE id=?").run(id);
-  audit(user.id, "listing.boost", "listing", id, { provider: charge.provider, amountCents: BOOST_CENTS, intent: charge.intent });
+  const paymentId = uid();
+  const t = now();
+  db.prepare(
+    "INSERT INTO payments (id, user_id, listing_id, kind, amount_cents, currency, provider, intent_id, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+  ).run(paymentId, user.id, id, KIND, rule.amountCents, rule.currency, stripe ? "stripe" : "sandbox", null, "pending", t, t);
+
+  if (stripe) {
+    try {
+      const base = baseUrl(req);
+      const session = await createCheckoutSession({
+        amountCents: rule.amountCents,
+        currency: rule.currency,
+        productName: rule.label,
+        description: `${rule.description} Listing: ${row.title}`,
+        customerEmail: user.email,
+        metadata: { paymentId, kind: KIND, userId: user.id, listingId: id },
+        successUrl: `${base}/dashboard?checkout=success&kind=${KIND}`,
+        cancelUrl: `${base}/dashboard?checkout=cancelled`,
+      });
+      db.prepare("UPDATE payments SET intent_id = ?, updated_at = ? WHERE id = ?").run(session.id, now(), paymentId);
+      audit(user.id, "listing.boost.checkout", "listing", id, {
+        provider: "stripe",
+        amountCents: rule.amountCents,
+        sessionId: session.id,
+        paymentId,
+      });
+      return ok({ checkoutUrl: session.url, paymentId, paid: false });
+    } catch (e) {
+      db.prepare("UPDATE payments SET status = 'error', updated_at = ? WHERE id = ?").run(now(), paymentId);
+      return fail("Checkout could not be created. Please try again.", 502, { code: e.code || "CHECKOUT_FAILED" });
+    }
+  }
+
+  // Development/test sandbox: make the paid state explicit and receipted.
+  const applied = applySandboxAddon(db, { kind: KIND, userId: user.id, listingId: id, paymentId });
+  if (!applied.applied) {
+    db.prepare("UPDATE payments SET status = 'error', updated_at = ? WHERE id = ?").run(now(), paymentId);
+    return fail("Payment could not be completed. The listing was not boosted.", 500, { code: "PAYMENT_SETTLE_FAILED" });
+  }
   const updated = db.prepare("SELECT * FROM listings WHERE id = ?").get(id);
-  return ok({ listing: publicListing(updated, user), charge, paymentId: ledgerId });
+  return ok({
+    paid: true,
+    sandbox: true,
+    paymentId,
+    listing: publicListing(updated, user),
+  });
 }

@@ -20,8 +20,8 @@ export async function POST(req) {
   const id = uid();
   const isAgent = value.role === "agent";
   db.prepare(
-    `INSERT INTO users (id, email, password_hash, role, first_name, last_name, phone, company, kyc_status, agent_subscribed, agent_plan, created_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
+    `INSERT INTO users (id, email, password_hash, role, first_name, last_name, phone, company, agency_licence, abn, kyc_status, agent_subscribed, agent_plan, created_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
   ).run(
     id,
     value.email,
@@ -31,6 +31,8 @@ export async function POST(req) {
     value.lastName,
     value.phone || null,
     value.company || null,
+    isAgent ? (value.agencyLicence || null) : null,
+    isAgent ? (value.abn || null) : null,
     "none",
     isAgent ? 0 : 0,
     null,

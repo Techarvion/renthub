@@ -73,7 +73,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   List<Listing> get _active => _listings.where((l) => l.status == 'active').toList();
-  List<Listing> get _drafts => _listings.where((l) => l.status == 'draft' || l.status == 'pending').toList();
+  List<Listing> get _drafts => _listings.where((l) => l.status == 'draft' || l.status == 'pending' || l.status == 'pending_review' || l.status == 'rejected').toList();
   List<Listing> get _leased => _listings.where((l) => l.status == 'leased').toList();
   int get _views => _listings.fold<int>(0, (sum, l) => sum + l.views);
 
@@ -331,12 +331,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 EmptyState(
                   icon: Icons.home_work_outlined,
                   title: switch (_tab) {
-                    1 => 'No drafts',
+                    1 => 'Nothing waiting for review',
                     2 => 'Nothing leased yet',
                     _ => 'No live listings',
                   },
-                  body: 'Publish a listing and it will show up here with views and enquiries.',
-                  actionLabel: 'List a rental',
+                  body: 'Publish a listing and it will show up here with views and enquiries. New listings are reviewed by an admin before they go live.',
+                  actionLabel: 'List a Property',
                   onAction: () async {
                     await Navigator.of(context).push(appRoute(const CreateListingScreen()));
                     if (mounted) _load();
@@ -491,6 +491,8 @@ class _ListingRow extends StatelessWidget {
                         const Spacer(),
                         if (listing.premium) const BadgePill('Featured', tone: BadgeTone.dark),
                         if (listing.isLeased) const BadgePill('Leased', tone: BadgeTone.amber),
+                        if (listing.isPendingReview) const BadgePill('Pending review', tone: BadgeTone.amber),
+                        if (listing.isRejected) const BadgePill('Rejected', tone: BadgeTone.red),
                         if (listing.status == 'draft') const BadgePill('Draft', tone: BadgeTone.neutral),
                       ],
                     ),
@@ -521,13 +523,13 @@ class _ListingRow extends StatelessWidget {
                   }
                 },
                 itemBuilder: (context) => [
-                  const PopupMenuItem(value: 'lease', child: Text('Mark as leased')),
-                  const PopupMenuItem(value: 'renew', child: Text('Renew listing')),
-                  if (paidAddons) ...const [
+                  if (listing.status == 'active') const PopupMenuItem(value: 'lease', child: Text('Mark as leased')),
+                  if (listing.isPublic) const PopupMenuItem(value: 'renew', child: Text('Renew listing')),
+                  if (paidAddons && listing.isPublic) ...const [
                     PopupMenuItem(value: 'feature', child: Text('Feature for \$8 / 7 days')),
                     PopupMenuItem(value: 'boost', child: Text('Boost for \$19.99')),
                   ],
-                  const PopupMenuItem(value: 'share', child: Text('Share')),
+                  if (listing.isPublic) const PopupMenuItem(value: 'share', child: Text('Share')),
                 ],
               ),
             ],

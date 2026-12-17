@@ -18,6 +18,7 @@ export async function GET(req) {
     return {
       id: r.id,
       reason: r.reason,
+      reporterId: r.reporter_id,
       detail: r.detail,
       status: r.status,
       createdAt: r.created_at,

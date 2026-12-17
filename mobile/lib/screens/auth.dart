@@ -15,9 +15,14 @@ import 'shell.dart';
 enum AuthMode { login, register }
 
 class AuthScreen extends StatefulWidget {
-  const AuthScreen({super.key, this.mode = AuthMode.login, this.role});
+  const AuthScreen({super.key, this.mode = AuthMode.login, this.role, this.next});
   final AuthMode mode;
   final String? role;
+
+  /// Where to land after a successful sign-in. Defaults to the home shell.
+  /// Used by "Post what I need" and "Message this tenant" to return the member
+  /// to the tenant-requests flow once they are authenticated.
+  final Widget? next;
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
@@ -72,7 +77,7 @@ class _AuthScreenState extends State<AuthScreen> {
         });
       }
       if (!mounted) return;
-      Navigator.of(context).pushAndRemoveUntil(appRoute(const RootShell()), (_) => false);
+      Navigator.of(context).pushAndRemoveUntil(appRoute(widget.next ?? const RootShell()), (_) => false);
     } on ApiException catch (e) {
       setState(() => _error = e.message);
     } finally {
@@ -100,7 +105,7 @@ class _AuthScreenState extends State<AuthScreen> {
       }
       await state.signInWithGoogle(idToken, role: _mode == AuthMode.login ? 'tenant' : _role);
       if (!mounted) return;
-      Navigator.of(context).pushAndRemoveUntil(appRoute(const RootShell()), (_) => false);
+      Navigator.of(context).pushAndRemoveUntil(appRoute(widget.next ?? const RootShell()), (_) => false);
     } on GoogleSignInException catch (e) {
       if (!mounted) return;
       if (e.code != GoogleSignInExceptionCode.canceled) {

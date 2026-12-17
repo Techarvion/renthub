@@ -1,0 +1,20 @@
+# Installed as ~/.config/systemd/user/renthub-app.service on the laptop.
+[Unit]
+Description=Rent Hub review/production server (port 3100)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/logic/tenant
+EnvironmentFile=/home/logic/.config/renthub-review.env
+Environment=NODE_ENV=production
+Environment=APP_URL=https://renthub.arviontech.org
+Environment=PAYMENTS_ALLOW_SANDBOX=1
+Environment=NEXT_DIST_DIR=.next-tunnel
+Environment=PATH=/home/logic/.local/share/mise/installs/node/latest/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/logic/.local/share/mise/installs/node/latest/bin/npx next start -p 3100
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

@@ -9,12 +9,15 @@ import { Icon, FacebookGlyph } from "@/components/icons";
 import { EmptyState, ListingPhoto } from "@/components/listings";
 
 const TABS = [
+  ["listings", "Listings"],
   ["sync", "Sync"],
   ["agents", "Agent review"],
+  ["tenantposts", "Tenant requests"],
   ["ads", "Advertisers"],
   ["integrations", "Integrations"],
   ["moderation", "Moderation"],
   ["kyc", "KYC"],
+  ["payments", "Payments"],
   ["reports", "Reports"],
   ["users", "Users"],
 ];
@@ -72,9 +75,18 @@ function SyncPanel() {
 
   async function act(post, action) {
     const parsed = post.parsed || {};
-    if (action === "approve" && (parsed.notAListing || parsed.incomplete || !(Number(parsed.rentPerWeek) > 0))) {
+    // Stored parses may still carry the old "baths not found" warning.
+    const warnings = (parsed.warnings || []).filter((w) => w !== "baths not found");
+    const rentMissing = !(Number(parsed.rentPerWeek) > 0);
+    if (action === "approve" && (parsed.notAListing || rentMissing || warnings.length > 0)) {
+      const missing = [...new Set([
+        ...(rentMissing ? ["rent"] : []),
+        ...warnings.filter((w) => w !== "not a rental listing").map((w) => w.replace(/ not found$/, "")),
+      ])];
+      const missingText = missing.length ? `Missing: ${missing.join(", ")}.` : "Some details are missing.";
+      const rentNote = rentMissing ? ' It would publish at "rent on application"' : "";
       const ok = await confirm(
-        "This post parsed with missing details, so it would publish at \"rent on application\" with a sparse description. Publish it anyway, or reject it and ask the poster to repost with rent and property details?",
+        `${missingText}${rentNote} with a sparse description. Publish it anyway, or reject it and ask the poster to repost?`,
         { title: "Publish an incomplete post?", confirmLabel: "Publish anyway", cancelLabel: "Keep in queue" }
       );
       if (!ok) return;
@@ -206,7 +218,8 @@ function SyncPanel() {
           <ul className="mt-4 space-y-3">
             {posts.map((post) => {
               const parsed = post.parsed || {};
-              const flagged = parsed.notAListing || parsed.incomplete;
+              const warnings = (parsed.warnings || []).filter((w) => w !== "baths not found");
+              const flagged = parsed.notAListing || warnings.length > 0 || !(Number(parsed.rentPerWeek) > 0);
               return (
                 <li key={post.id} className="rounded-xl border border-line p-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
@@ -288,14 +301,17 @@ function SyncPanel() {
                   <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg bg-mist px-3 py-2 text-[12px] text-ink-soft">
                     <span className="font-semibold text-ink">Parsed</span>
                     <span>{parsed.title || "Not parsed"}</span>
-                    {parsed.rentPerWeek ? <span>{money(parsed.rentPerWeek)}/wk</span> : <span>rent not found</span>}
+                    {parsed.rentPerWeek ? <span>{money(Math.round(Number(parsed.rentPerWeek) * 100))}/wk</span> : <span>rent not found</span>}
                     {parsed.beds ? <span>{parsed.beds} bed</span> : null}
                     {parsed.suburb ? <span>{parsed.suburb}</span> : null}
                     {flagged && (
                       <span className="rounded-full bg-amber-soft px-2 py-0.5 text-[11px] font-bold text-amber">
                         {parsed.notAListing
                           ? "Not a rental post. Approve will be refused"
-                          : "Incomplete parse. Publishing needs confirmation"}
+                          : `Incomplete parse (${[...new Set([
+                              ...(!(Number(parsed.rentPerWeek) > 0) ? ["rent"] : []),
+                              ...warnings.filter((w) => w !== "not a rental listing").map((w) => w.replace(/ not found$/, "")),
+                            ])].join(", ") || "details missing"}). Publishing needs confirmation`}
                       </span>
                     )}
                   </div>
@@ -701,7 +717,14 @@ function AgentReviewPanel({ listings, reload }) {
     const r = await api("PATCH", `/api/admin/agent-review/${id}`, { action });
     setBusy("");
     if (r.status >= 200 && r.status < 300) {
-      toast(action === "allow" ? "Kept as a landlord listing." : "Listing removed.", "success");
+      toast(
+        action === "allow"
+          ? "Kept as a landlord listing — approve it in the Listings queue."
+          : action === "reclassify"
+            ? "Reclassified as an agent listing. The seller must pay $8 and resubmit before it can go live."
+            : "Listing removed.",
+        "success"
+      );
       reload();
     } else {
       toast(r.json?.error || "That action failed.", "error");
@@ -713,7 +736,8 @@ function AgentReviewPanel({ listings, reload }) {
         <h2 className="font-display text-[20px] font-black tracking-tight text-ink">Possible agent listings</h2>
         <p className="mt-1 text-[13px] text-ink-soft">
           Listings marked as landlord but written with agency branding or wording. Allow them if they are a genuine
-          private owner; remove anything that should not be on the board.
+          private owner, reclassify them as an agent listing (then the $8 four-week fee applies and the seller must
+          pay &amp; resubmit), or remove anything that should not be on the board.
         </p>
       </div>
       {listings === null ? (
@@ -741,6 +765,9 @@ function AgentReviewPanel({ listings, reload }) {
               <button type="button" disabled={!!busy} onClick={() => act(l.id, "allow")} className="btn btn-secondary btn-sm">
                 {busy === `${l.id}:allow` ? "…" : "It's a landlord — allow"}
               </button>
+              <button type="button" disabled={!!busy} onClick={() => act(l.id, "reclassify")} className="btn btn-secondary btn-sm">
+                {busy === `${l.id}:reclassify` ? "…" : "Reclassify as agent — $8"}
+              </button>
               <button type="button" disabled={!!busy} onClick={() => act(l.id, "remove")} className="btn btn-ghost btn-sm text-red">
                 {busy === `${l.id}:remove` ? "…" : "Remove listing"}
               </button>
@@ -748,6 +775,379 @@ function AgentReviewPanel({ listings, reload }) {
           </div>
         ))
       )}
+    </div>
+  );
+}
+
+/* --------------------------------------------------------------- listings */
+const LISTING_STATUS_CHIPS = [
+  ["pending_review", "Pending review"],
+  ["rejected", "Rejected"],
+  ["active", "Live"],
+  ["archived", "Archived"],
+];
+
+function ListingsPanel({ reloadShared }) {
+  const { toast } = useToast();
+  const [status, setStatus] = useState("pending_review");
+  const [data, setData] = useState(null);
+  const [busy, setBusy] = useState("");
+  const [rejectId, setRejectId] = useState(null);
+  const [reason, setReason] = useState("");
+
+  const load = useCallback(async () => {
+    const r = await getData(`/api/admin/listings?status=${status}`);
+    setData(r.ok ? r.data : { listings: [], counts: {} });
+  }, [status]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function act(l, action, extra = {}) {
+    setBusy(`${l.id}:${action}`);
+    const r = await api("PATCH", `/api/admin/listings/${l.id}`, { action, ...extra });
+    setBusy("");
+    if (r.status >= 200 && r.status < 300) {
+      toast(
+        action === "approve" ? "Approved — the listing is live." : action === "reject" ? "Rejected — the seller was notified." : "Listing taken down.",
+        "success"
+      );
+      setRejectId(null);
+      setReason("");
+      load();
+      reloadShared?.();
+    } else {
+      toast(r.json?.error || "That action failed.", "error");
+    }
+  }
+
+  const counts = data?.counts || {};
+  const listings = data?.listings || [];
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-card bg-paper p-5 shadow-sm">
+        <h2 className="font-display text-[20px] font-black tracking-tight text-ink">Listing approvals</h2>
+        <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ink-soft">
+          New listings are hidden from the public until an admin approves them. Sellers are notified when you approve
+          or reject; rejected listings can be edited and resubmitted.
+        </p>
+        <div className="mt-4 flex flex-wrap gap-1.5" role="tablist" aria-label="Listing status">
+          {LISTING_STATUS_CHIPS.map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={status === id}
+              onClick={() => setStatus(id)}
+              className={`chip ${status === id ? "chip-on" : ""}`}
+            >
+              {label}
+              {counts[id] ? (
+                <span
+                  className={`ml-0.5 flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[10px] font-bold ${
+                    status === id ? "bg-white text-ink" : "bg-pink text-white"
+                  }`}
+                >
+                  {counts[id]}
+                </span>
+              ) : null}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {data === null ? (
+        <div className="skeleton h-40 rounded-card" />
+      ) : listings.length === 0 ? (
+        <EmptyState icon="home" title="Nothing in this view" body="Listings will appear here as sellers submit them." />
+      ) : (
+        listings.map((l) => {
+          const priceUnpaid = l.listerType === "agent" && !l.listingPaidAt;
+          return (
+            <div key={l.id} className="rounded-card bg-paper p-4 shadow-sm">
+              <div className="flex flex-wrap items-start gap-3">
+                <ListingPhoto src={l.photo} alt="" className="h-20 w-28 shrink-0 rounded-lg object-cover" iconClass="h-5 w-5" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link href={`/listing/${l.id}`} className="truncate text-[14px] font-bold text-ink hover:text-pink">
+                      {l.title}
+                    </Link>
+                    <span className={l.status === "active" ? "badge-verified" : l.status === "rejected" ? "badge-leased" : "badge-muted"}>
+                      {l.status.replace(/_/g, " ")}
+                    </span>
+                    {l.listerType === "agent" ? <span className="badge-agent">Agent</span> : <span className="badge-muted">Landlord</span>}
+                    {priceUnpaid && <span className="badge-leased">$8 fee unpaid</span>}
+                    {l.agentReviewStatus === "reclassified" && <span className="badge-leased">Reclassified</span>}
+                  </div>
+                  <p className="mt-1 text-[12px] text-muted">
+                    {l.suburb} · {money(l.rentPerWeek)}/wk · {l.ownerName || "Unknown owner"}
+                    {l.ownerEmail ? ` (${l.ownerEmail})` : ""}
+                    {l.ownerCompany ? ` · ${l.ownerCompany}` : ""}
+                  </p>
+                  <p className="mt-0.5 text-[11.5px] text-muted">
+                    Submitted {timeAgo(l.createdAt)}
+                    {l.expiresAt ? ` · expires ${new Date(l.expiresAt).toLocaleDateString("en-AU", { day: "numeric", month: "short" })}` : ""}
+                  </p>
+                  {l.agentReviewReason && <p className="mt-1 text-[12px] font-medium text-amber">Agent signal: {l.agentReviewReason}</p>}
+                  {l.rejectionReason && <p className="mt-1 text-[12px] font-medium text-red">Rejection reason: {l.rejectionReason}</p>}
+                </div>
+              </div>
+              {l.status === "pending_review" && (
+                <div className="mt-3">
+                  {rejectId === l.id ? (
+                    <div className="rounded-xl border border-line bg-mist/60 p-3">
+                      <label htmlFor={`reject-${l.id}`} className="label">Reason sent to the seller</label>
+                      <textarea
+                        id={`reject-${l.id}`}
+                        className="input min-h-20"
+                        maxLength={300}
+                        value={reason}
+                        onChange={(e) => setReason(e.target.value)}
+                        placeholder="e.g. Photos don't match the address; please add the bond and resubmit."
+                      />
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <button type="button" disabled={!!busy} onClick={() => act(l, "reject", { reason })} className="btn btn-primary btn-sm text-red">
+                          {busy === `${l.id}:reject` ? "Rejecting…" : "Confirm reject"}
+                        </button>
+                        <button type="button" onClick={() => { setRejectId(null); setReason(""); }} className="btn btn-ghost btn-sm">
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={!!busy || priceUnpaid}
+                        onClick={() => act(l, "approve")}
+                        className="btn btn-primary btn-sm"
+                        title={priceUnpaid ? "The seller must pay the $8 agent fee first" : undefined}
+                      >
+                        {busy === `${l.id}:approve` ? "Approving…" : "Approve — go live"}
+                      </button>
+                      <button type="button" disabled={!!busy} onClick={() => { setRejectId(l.id); setReason(""); }} className="btn btn-secondary btn-sm text-red">
+                        Reject…
+                      </button>
+                      {priceUnpaid && <span className="self-center text-[12px] text-amber">Waiting for the seller to pay $8 — approve unlocks once paid.</span>}
+                    </div>
+                  )}
+                </div>
+              )}
+              {(l.status === "active" || l.status === "leased") && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button type="button" disabled={!!busy} onClick={() => act(l, "archive")} className="btn btn-secondary btn-sm text-red">
+                    {busy === `${l.id}:archive` ? "…" : "Take down"}
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------- tenant requests */
+const TENANT_POST_CHIPS = [
+  ["", "All"],
+  ["active", "Open"],
+  ["fulfilled", "Fulfilled"],
+  ["closed", "Closed"],
+];
+
+function TenantPostsPanel() {
+  const { toast } = useToast();
+  const [status, setStatus] = useState("active");
+  const [data, setData] = useState(null);
+  const [busy, setBusy] = useState("");
+
+  const load = useCallback(async () => {
+    const r = await getData(`/api/admin/tenant-posts${status ? `?status=${status}` : ""}`);
+    setData(r.ok ? r.data : { posts: [], counts: {} });
+  }, [status]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function act(p, action) {
+    setBusy(`${p.id}:${action}`);
+    const r = await api("PATCH", `/api/admin/tenant-posts/${p.id}`, { action });
+    setBusy("");
+    if (r.status >= 200 && r.status < 300) {
+      toast(
+        action === "delete"
+          ? "Request deleted."
+          : action === "hide"
+            ? "Request hidden from the public."
+            : action === "show"
+              ? "Request is public again."
+              : action === "fulfill"
+                ? "Marked fulfilled."
+                : action === "close"
+                  ? "Request closed."
+                  : "Request reopened.",
+        "success"
+      );
+      load();
+    } else {
+      toast(r.json?.error || "That action failed.", "error");
+    }
+  }
+
+  const posts = data?.posts || [];
+  const counts = data?.counts || {};
+  return (
+    <div className="space-y-4">
+      <div className="rounded-card bg-paper p-5 shadow-sm">
+        <h2 className="font-display text-[20px] font-black tracking-tight text-ink">Tenant requests</h2>
+        <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-ink-soft">
+          Moderate what tenants are asking for. Hidden requests stay private to the tenant; fulfilled or closed
+          requests leave the public feed.
+        </p>
+        <div className="mt-4 flex flex-wrap gap-1.5" role="tablist" aria-label="Tenant request status">
+          {TENANT_POST_CHIPS.map(([id, label]) => (
+            <button
+              key={id || "all"}
+              type="button"
+              role="tab"
+              aria-selected={status === id}
+              onClick={() => setStatus(id)}
+              className={`chip ${status === id ? "chip-on" : ""}`}
+            >
+              {label}
+              {id && counts[id] ? (
+                <span
+                  className={`ml-0.5 flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[10px] font-bold ${
+                    status === id ? "bg-white text-ink" : "bg-pink text-white"
+                  }`}
+                >
+                  {counts[id]}
+                </span>
+              ) : null}
+            </button>
+          ))}
+        </div>
+      </div>
+      {data === null ? (
+        <div className="skeleton h-40 rounded-card" />
+      ) : posts.length === 0 ? (
+        <EmptyState icon="list" title="No tenant requests here" body="Nothing matches this filter." />
+      ) : (
+        posts.map((p) => (
+          <div key={p.id} className="rounded-card bg-paper p-4 shadow-sm">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link href={`/enquiries?post=${encodeURIComponent(p.id)}`} className="text-[14px] font-bold text-ink hover:text-pink">
+                    {String(p.beds || "").replace(/^B/, "")} bed in {p.suburb}
+                  </Link>
+                  <span className={p.status === "active" ? "badge-verified" : "badge-muted"}>{p.status}</span>
+                  {p.visibility === "hidden" && <span className="badge-leased">Hidden</span>}
+                </div>
+                <p className="mt-1 text-[12px] text-muted">
+                  {p.owner?.name || "Tenant"}
+                  {p.owner?.email ? ` (${p.owner.email})` : ""}
+                  {p.owner?.verified ? " · Verified" : ""} · {money(p.maxRentPerWeek)}/wk max
+                  {p.minRentPerWeek ? ` (min ${money(p.minRentPerWeek)})` : ""}
+                  {p.occupants ? ` · ${p.occupants} occupants` : ""}
+                  {p.moveInDate ? ` · move in ${p.moveInDate}` : ""}
+                  {p.contactPreference ? ` · prefers ${p.contactPreference}` : ""}
+                </p>
+                <p className="mt-2 text-[13px] leading-relaxed text-ink-soft">{p.bio}</p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {p.visibility === "hidden" ? (
+                  <button type="button" disabled={!!busy} onClick={() => act(p, "show")} className="btn btn-secondary btn-sm">
+                    Show
+                  </button>
+                ) : (
+                  <button type="button" disabled={!!busy} onClick={() => act(p, "hide")} className="btn btn-secondary btn-sm">
+                    Hide
+                  </button>
+                )}
+                {p.status === "active" ? (
+                  <>
+                    <button type="button" disabled={!!busy} onClick={() => act(p, "fulfill")} className="btn btn-secondary btn-sm">
+                      Fulfilled
+                    </button>
+                    <button type="button" disabled={!!busy} onClick={() => act(p, "close")} className="btn btn-secondary btn-sm">
+                      Close
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" disabled={!!busy} onClick={() => act(p, "reopen")} className="btn btn-secondary btn-sm">
+                    Reopen
+                  </button>
+                )}
+                <button type="button" disabled={!!busy} onClick={() => act(p, "delete")} className="btn btn-ghost btn-sm text-red">
+                  Delete
+                </button>
+              </div>
+            </div>
+          </div>
+        ))
+      )}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------- payments */
+function PaymentsPanel() {
+  const [data, setData] = useState(null);
+  useEffect(() => {
+    getData("/api/admin/payments").then((r) => setData(r.ok ? r.data : { payments: [], totals: [], revenueCents: 0, succeededCount: 0 }));
+  }, []);
+  if (data === null) return <div className="skeleton h-40 rounded-card" />;
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Stat label="Revenue collected" value={money(data.revenueCents || 0)} hint={`${data.succeededCount || 0} successful payments`} />
+        {(data.totals || []).slice(0, 3).map((t) => (
+          <Stat key={t.kind} label={String(t.kind).replace(/_/g, " ")} value={money(t.amountCents)} hint={`${t.count} payment${t.count === 1 ? "" : "s"}`} />
+        ))}
+      </div>
+      <div className="overflow-hidden rounded-card border border-line bg-paper">
+        <div className="border-b border-line px-5 py-3.5">
+          <h2 className="font-display text-[18px] font-black text-ink">Transactions</h2>
+          <p className="mt-0.5 text-[12px] text-muted">Most recent 100 payments across listing fees, Featured, Boost and Agent badges.</p>
+        </div>
+        {(data.payments || []).length === 0 ? (
+          <p className="px-5 py-8 text-center text-[13px] text-muted">No payments yet.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px] text-left">
+              <thead>
+                <tr className="border-b border-line bg-mist/60 text-[11px] font-bold uppercase tracking-[.1em] text-muted">
+                  <th scope="col" className="px-4 py-2.5 font-bold">When</th>
+                  <th scope="col" className="px-4 py-2.5 font-bold">What</th>
+                  <th scope="col" className="px-4 py-2.5 font-bold">Amount</th>
+                  <th scope="col" className="px-4 py-2.5 font-bold">Status</th>
+                  <th scope="col" className="px-4 py-2.5 font-bold">Customer</th>
+                  <th scope="col" className="px-4 py-2.5 font-bold">Listing</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {data.payments.map((p) => (
+                  <tr key={p.id}>
+                    <td className="px-4 py-2.5 text-[12px] text-muted">{timeAgo(p.createdAt)}</td>
+                    <td className="px-4 py-2.5 text-[12px] font-semibold text-ink">{String(p.kind).replace(/_/g, " ")}</td>
+                    <td className="px-4 py-2.5 text-[12px] font-semibold text-ink">{money(p.amountCents)}</td>
+                    <td className="px-4 py-2.5">
+                      <span className={p.status === "succeeded" ? "badge-verified" : p.status === "pending" || p.status === "requires_confirmation" ? "badge-agent" : "badge-leased"}>
+                        {p.status}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2.5 text-[12px] text-ink-soft">{p.userName || p.userEmail || "—"}</td>
+                    <td className="px-4 py-2.5 text-[12px] text-ink-soft">{p.listingTitle || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -901,7 +1301,7 @@ function AdminInner() {
   return (
     <DashboardShell
       title="Admin console"
-      subtitle="Facebook sync, agent review, advertisers, integrations, moderation, KYC and users. Admin only."
+      subtitle="Listing approvals, Facebook sync, agent review, tenant requests, advertisers, moderation, KYC, payments and users. Admin only."
       actions={
         <div className="flex gap-2">
           <Link href="/promote" className="btn btn-secondary btn-sm">Launch kit</Link>
@@ -917,6 +1317,7 @@ function AdminInner() {
           <Stat label="Agent revenue" value={money(stats.agentRevenueCents ?? 0)} hint="Collected all time" />
           <Stat label="Agent review" value={stats.agentReviewPending ?? 0} hint="Suspected agents" />
           <Stat label="Pending KYC" value={stats.pendingKyc} hint="Identity checks" />
+          <Stat label="Pending listings" value={stats.listingsPending ?? 0} hint={`${stats.listingsRejected ?? 0} rejected`} />
         </div>
       )}
 
@@ -927,6 +1328,7 @@ function AdminInner() {
             id === "moderation" ? (reports || []).filter((r) => r.status === "open").length
             : id === "kyc" ? kyc?.length ?? 0
             : id === "agents" ? agentReviews?.length ?? 0
+            : id === "listings" ? stats?.listingsPending ?? 0
             : null;
           return (
             <button
@@ -948,8 +1350,11 @@ function AdminInner() {
         })}
       </div>
 
+      {tab === "listings" && <ListingsPanel reloadShared={loadShared} />}
       {tab === "sync" && <SyncPanel />}
       {tab === "agents" && <AgentReviewPanel listings={agentReviews} reload={loadShared} />}
+      {tab === "tenantposts" && <TenantPostsPanel />}
+      {tab === "payments" && <PaymentsPanel />}
       {tab === "ads" && <AdReviewPanel />}
       {tab === "integrations" && <IntegrationsPanel />}
       {tab === "moderation" && <ModerationPanel reports={reports} reload={loadShared} />}

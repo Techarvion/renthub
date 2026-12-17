@@ -43,6 +43,12 @@ const MIN_RENTS = [
   ["1000", "$1,000+"],
   ["1500", "$1,500+"],
 ];
+const RADIUS = [
+  ["", "Exact suburb only"],
+  ["5", "Within 5 km"],
+  ["10", "Within 10 km"],
+  ["25", "Within 25 km"],
+];
 const SORTS = [
   ["featured", "Featured first"],
   ["newest", "Newest"],
@@ -220,6 +226,26 @@ function FilterFields({ filters, set, onClear, idPrefix = "f" }) {
       <SuburbField value={filters.suburb} onChange={(v) => set("suburb", v)} />
 
       <div>
+        <label htmlFor={`${idPrefix}-radius`} className="label">
+          Distance from suburb
+        </label>
+        <select
+          id={`${idPrefix}-radius`}
+          className="input"
+          value={filters.radius}
+          onChange={(e) => set("radius", e.target.value)}
+          disabled={!filters.suburb.trim()}
+        >
+          {RADIUS.map(([v, label]) => (
+            <option key={v || "exact"} value={v}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <p className="hint mt-1">Pick a suburb above, then search within a radius of it.</p>
+      </div>
+
+      <div>
         <span className="label">Pets</span>
         <label className="flex cursor-pointer items-center gap-2.5 rounded-input border border-line px-3.5 py-2.5 text-sm font-medium text-ink-soft">
           <input
@@ -249,6 +275,7 @@ function BrowseInner() {
     minRent: "",
     maxRent: "",
     suburb: params.get("suburb") || "",
+    radius: "",
     pets: false,
     sort: "featured",
   });
@@ -274,6 +301,7 @@ function BrowseInner() {
     if (filters.minRent) qs.set("minRent", filters.minRent);
     if (filters.maxRent) qs.set("maxRent", filters.maxRent);
     if (filters.suburb.trim()) qs.set("suburb", filters.suburb.trim());
+    if (filters.suburb.trim() && filters.radius) qs.set("radiusKm", filters.radius);
     if (filters.pets) qs.set("petFriendly", "1");
     const r = await getData(`/api/listings?${qs.toString()}`);
     if (r.ok) {
@@ -284,7 +312,7 @@ function BrowseInner() {
       setError(true);
     }
     setLoading(false);
-  }, [debouncedQ, filters.beds, filters.maxRent, filters.minRent, filters.pets, filters.sort, filters.suburb, filters.type]);
+  }, [debouncedQ, filters.beds, filters.maxRent, filters.minRent, filters.pets, filters.radius, filters.sort, filters.suburb, filters.type]);
 
   useEffect(() => {
     load();
@@ -301,7 +329,7 @@ function BrowseInner() {
   );
 
   function clear() {
-    setFilters({ q: "", type: "", beds: "", minRent: "", maxRent: "", suburb: "", pets: false, sort: filters.sort });
+    setFilters({ q: "", type: "", beds: "", minRent: "", maxRent: "", suburb: "", radius: "", pets: false, sort: filters.sort });
   }
 
   const activeCount =
@@ -310,6 +338,7 @@ function BrowseInner() {
     (filters.minRent ? 1 : 0) +
     (filters.maxRent ? 1 : 0) +
     (filters.suburb.trim() ? 1 : 0) +
+    (filters.suburb.trim() && filters.radius ? 1 : 0) +
     (filters.pets ? 1 : 0);
 
   const selectedListing = listings?.find((l) => l.id === selected) || null;

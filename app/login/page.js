@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useAuth } from "@/components/client";
+import { useAuth, safeNextPath } from "@/components/client";
 import { AuthShell } from "@/components/site";
 import { Icon } from "@/components/icons";
 import { GoogleAuthButton } from "@/components/google-auth";
@@ -16,8 +16,10 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [next, setNext] = useState("");
 
   useEffect(() => {
+    setNext(new URLSearchParams(window.location.search).get("next") || "");
     const reason = new URLSearchParams(window.location.search).get("google_error");
     if (!reason) return;
     const messages = {
@@ -36,7 +38,7 @@ export default function LoginPage() {
     setError("");
     const r = await login(email.trim(), password);
     setBusy(false);
-    if (r.ok) router.push(r.user.role === "admin" ? "/secure-hq" : "/dashboard");
+    if (r.ok) router.push(safeNextPath(next, r.user.role === "admin" ? "/secure-hq" : "/dashboard"));
     else setError(r.error || "Email or password doesn't match.");
   }
 
@@ -50,7 +52,7 @@ export default function LoginPage() {
       </p>
 
       <div className="mt-7">
-        <GoogleAuthButton role="tenant" />
+        <GoogleAuthButton role="tenant" next={next} />
       </div>
 
       <form onSubmit={(e) => submit(e)} className="mt-1" noValidate>
@@ -110,7 +112,7 @@ export default function LoginPage() {
 
       <p className="mt-6 text-center text-[14px] text-ink-soft">
         New to Rent Hub?{" "}
-        <Link href="/register" className="font-semibold text-pink hover:text-pink-deep">
+        <Link href={`/register${next ? `?next=${encodeURIComponent(next)}` : ""}`} className="font-semibold text-pink hover:text-pink-deep">
           Create an account
         </Link>
       </p>

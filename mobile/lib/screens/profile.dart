@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
+import '../models.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../widgets/brand.dart';
@@ -10,9 +11,11 @@ import '../widgets/common.dart';
 import 'admin_sync.dart';
 import 'auth.dart';
 import 'dashboard.dart';
+import 'enquiries.dart';
 import 'inspections.dart';
 import 'saved.dart';
 import 'notifications.dart';
+import 'shell.dart';
 import 'welcome.dart';
 
 /// Profile: identity, verification, tools and account actions.
@@ -114,6 +117,39 @@ class _ProfileScreenState extends State<ProfileScreen> {
               title: 'Facebook sync',
               subtitle: 'Group sync status and pending posts',
               onTap: () => Navigator.of(context).push(appRoute(const AdminSyncScreen())),
+            ),
+            const SizedBox(height: 10),
+          ],
+          if (user.isTenant) ...[
+            _ActionCard(
+              icon: Icons.post_add_rounded,
+              title: 'Post what I need',
+              subtitle: 'Tell landlords what you are looking for',
+              onTap: () async {
+                final created = await showModalBottomSheet<TenantPost>(
+                  context: context,
+                  isScrollControlled: true,
+                  backgroundColor: Brand.paper,
+                  shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+                  builder: (_) => const TenantRequestSheet(),
+                );
+                if (created != null && context.mounted) {
+                  showToast(context, 'Your tenant request is live. Verified landlords can now message you.');
+                }
+              },
+            ),
+            const SizedBox(height: 10),
+            _ActionCard(
+              icon: Icons.group_outlined,
+              title: 'Tenant requests',
+              subtitle: 'What renters are asking for · manage your requests',
+              onTap: () {
+                if (widget.onOpenTab != null) {
+                  widget.onOpenTab!(3);
+                } else {
+                  Navigator.of(context).push(appRoute(const RootShell(initialIndex: 3)));
+                }
+              },
             ),
             const SizedBox(height: 10),
           ],

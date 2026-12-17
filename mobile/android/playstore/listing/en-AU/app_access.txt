@@ -1,0 +1,8 @@
+Review access (all data is demo data):
+
+Tenant:  mia@ltd.demo  / Password123
+Landlord: peter@ltd.demo / Password123
+Agent:   agent@ltd.demo / Password123
+Admin:   admin@ltd.demo / Admin@12345
+
+The reviewer shortcuts on the sign-in screen fill these automatically. Admin console: sign in as admin, then Profile > Admin sync queue.

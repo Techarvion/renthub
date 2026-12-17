@@ -19,6 +19,14 @@ class AppState extends ChangeNotifier {
 
   bool get isLoggedIn => user != null;
   bool get canList => user?.isLandlord == true || user?.isAdmin == true;
+  bool get isTenant => user?.role == 'tenant';
+
+  /// Tenants and logged-out visitors can start a "Post what I need" flow.
+  bool get canPostNeed => user == null || isTenant;
+
+  /// Verified landlords and admins can message a tenant request; agents are
+  /// gated behind the commercial tier and tenants can't message each other.
+  bool get canMessageTenants => user != null && (user!.role == 'landlord' || user!.isAdmin);
 
   void setUser(User? u) {
     user = u;

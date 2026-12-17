@@ -516,7 +516,9 @@ export default function ListingDetailPage() {
                     </span>
                     <span>
                       <span className="font-semibold text-ink">{station.name} station</span>
-                      <span className="text-ink-soft"> · {station.km < 1 ? `${Math.round(station.km * 1000)} m` : `${station.km.toFixed(1)} km`} away</span>
+                      <span className="text-ink-soft">
+                        {" "}· {station.km < 0.1 ? "under 100 m" : station.km < 1 ? `${Math.round(station.km * 1000)} m` : `${station.km.toFixed(1)} km`} away
+                      </span>
                     </span>
                     <span className="badge-agent">{station.line}</span>
                   </div>
@@ -526,7 +528,7 @@ export default function ListingDetailPage() {
                   </p>
                 )}
                 <p className="mt-2.5 text-[12px] text-muted">
-                  Straight-line distance. Check the trip planner for your commute.
+                  Straight-line distance from the property address. Check the trip planner for your commute.
                 </p>
               </div>
             </section>

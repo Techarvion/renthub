@@ -44,6 +44,9 @@ class _ShareSheetState extends State<ShareSheet> {
   String? _error;
   bool _loading = true;
   String? _busyChannel;
+  bool _showMarketplaceHelp = false;
+  bool _showPageHelp = false;
+  String? _pageHelpUrl;
 
   @override
   void initState() {
@@ -77,18 +80,41 @@ class _ShareSheetState extends State<ShareSheet> {
     final text = Uri.encodeComponent('$caption\n$url');
     return SharePayload(url: url, caption: caption, channels: [
       ShareChannel(id: 'facebook_feed', label: 'Facebook feed', kind: 'link', url: 'https://www.facebook.com/sharer/sharer.php?u=$encoded'),
-      ShareChannel(id: 'facebook_page', label: 'Landlords & Tenants Direct page', kind: 'composer', composerUrl: 'https://www.facebook.com/'),
-      ShareChannel(id: 'marketplace', label: 'Facebook Marketplace', kind: 'composer', composerUrl: 'https://www.facebook.com/marketplace/create/rental'),
+      const ShareChannel(id: 'facebook_page', label: 'Landlords & Tenants Direct page', kind: 'server_or_composer', composerUrl: null, configured: false),
+      const ShareChannel(
+        id: 'marketplace',
+        label: 'Facebook Marketplace',
+        kind: 'composer',
+        composerUrl: 'https://www.facebook.com/marketplace/create/rental',
+        hint: 'Copies the listing text, then opens Marketplace',
+      ),
       ShareChannel(id: 'instagram', label: 'Instagram', kind: 'copy', hint: 'Caption copied. Paste into your post or story', url: 'https://www.instagram.com/'),
       ShareChannel(id: 'whatsapp', label: 'WhatsApp', kind: 'link', url: 'https://wa.me/?text=$text'),
       const ShareChannel(id: 'copy', label: 'Copy link', kind: 'copy'),
     ]);
   }
 
+  // Only a real Facebook page URL, never the facebook.com home feed.
+  String? _knownPageUrl(String? url) {
+    final raw = url?.trim() ?? '';
+    if (raw.isEmpty) return null;
+    final uri = Uri.tryParse(raw);
+    if (uri == null || !uri.hasScheme || uri.host.isEmpty) return null;
+    final host = uri.host.toLowerCase();
+    if (host != 'facebook.com' && !host.endsWith('.facebook.com')) return null;
+    if (uri.path.isEmpty || uri.path == '/') return null;
+    return raw;
+  }
+
   Future<void> _handle(ShareChannel channel) async {
     final payload = _payload;
     if (payload == null) return;
-    setState(() => _busyChannel = channel.id);
+    setState(() {
+      _busyChannel = channel.id;
+      _showMarketplaceHelp = false;
+      _showPageHelp = false;
+      _pageHelpUrl = null;
+    });
     final api = context.read<AppState>().api;
     final text = '${payload.caption}\n${payload.url}';
     try {
@@ -107,13 +133,27 @@ class _ShareSheetState extends State<ShareSheet> {
           if (!mounted) return;
           if (result.posted) {
             _toast('Posted to the Landlords & Tenants Direct page');
-          } else {
-            await copyToClipboard(text);
-            if (!mounted) return;
-            _toast('Caption copied. The page composer will open');
-            final url = result.composerUrl ?? channel.composerUrl;
-            if (url != null) await _open(url);
+            return;
           }
+          await copyToClipboard(text);
+          if (!mounted) return;
+          final pageUrl = _knownPageUrl(result.composerUrl) ?? _knownPageUrl(channel.composerUrl);
+          if (!result.configured) {
+            setState(() {
+              _showPageHelp = true;
+              _pageHelpUrl = pageUrl;
+            });
+            _toast('Caption and link copied. Paste them onto the page');
+            return;
+          }
+          _toast('Caption copied. Paste it into the page post');
+          if (pageUrl != null) await _open(pageUrl);
+        case 'marketplace':
+          await copyToClipboard(text);
+          if (!mounted) return;
+          setState(() => _showMarketplaceHelp = true);
+          _toast('Listing text copied. Paste it into the Marketplace form');
+          if (channel.composerUrl != null) await _open(channel.composerUrl!);
         default:
           final url = channel.url ?? channel.composerUrl;
           if (channel.kind == 'copy' && url == null) {
@@ -226,6 +266,44 @@ class _ShareSheetState extends State<ShareSheet> {
                               style: inter(12, color: Brand.muted),
                             ),
                           ),
+                        if (_showPageHelp)
+                          _ShareNotice(
+                            icon: Icons.business_rounded,
+                            title: 'Landlords & Tenants Direct page',
+                            body:
+                                "Page posting isn't connected yet — the caption and link are copied. Paste them onto the Landlords & Tenants Direct page.",
+                            action: _pageHelpUrl == null
+                                ? null
+                                : TextButton.icon(
+                                    onPressed: () => _open(_pageHelpUrl!),
+                                    style: TextButton.styleFrom(
+                                      padding: EdgeInsets.zero,
+                                      minimumSize: const Size(0, 34),
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      foregroundColor: Brand.pink,
+                                    ),
+                                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                                    label: const Text('Open the page'),
+                                  ),
+                          ),
+                        if (_showMarketplaceHelp)
+                          _ShareNotice(
+                            icon: Icons.storefront_outlined,
+                            title: 'Marketplace pack',
+                            body:
+                                "Facebook Marketplace can't be pre-filled from another site. We copied the title, price and description — paste them into the form and upload the photos.",
+                            action: TextButton.icon(
+                              onPressed: () => copyToClipboard('${_payload?.caption ?? ''}\n${_payload?.url ?? ''}'),
+                              style: TextButton.styleFrom(
+                                padding: EdgeInsets.zero,
+                                minimumSize: const Size(0, 34),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                foregroundColor: Brand.pink,
+                              ),
+                              icon: const Icon(Icons.copy_rounded, size: 16),
+                              label: const Text('Copy listing text'),
+                            ),
+                          ),
                         _ShareRow(
                           icon: Icons.facebook,
                           iconColor: const Color(0xFF1877F2),
@@ -238,7 +316,7 @@ class _ShareSheetState extends State<ShareSheet> {
                           icon: Icons.business_rounded,
                           iconColor: Brand.ink,
                           label: 'Landlords & Tenants Direct',
-                          subtitle: 'Post as the group’s page',
+                          subtitle: 'Post as the page, or copy the caption and link',
                           onTap: () => _handle(_payload!.channel('facebook_page') ?? _fallbackPayload().channels[1]),
                           busy: _busyChannel == 'facebook_page',
                         ),
@@ -246,7 +324,7 @@ class _ShareSheetState extends State<ShareSheet> {
                           icon: Icons.storefront_outlined,
                           iconColor: Brand.ink,
                           label: 'Facebook Marketplace',
-                          subtitle: 'Create a rental listing',
+                          subtitle: 'Copies the listing text, then opens Marketplace',
                           onTap: () => _handle(_payload!.channel('marketplace') ?? _fallbackPayload().channels[2]),
                           busy: _busyChannel == 'marketplace',
                         ),
@@ -304,6 +382,47 @@ class _ShareSheetState extends State<ShareSheet> {
                     ),
                   ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ShareNotice extends StatelessWidget {
+  const _ShareNotice({required this.icon, required this.title, required this.body, this.action});
+
+  final IconData icon;
+  final String title;
+  final String body;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+      decoration: BoxDecoration(
+        color: Brand.mist,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Brand.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 18, color: Brand.ink),
+              const SizedBox(width: 8),
+              Expanded(child: Text(title, style: inter(14, weight: FontWeight.w700))),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(body, style: inter(12.5, color: Brand.inkSoft, height: 1.45)),
+          if (action != null) ...[
+            const SizedBox(height: 6),
+            action!,
+          ],
         ],
       ),
     );
