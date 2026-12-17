@@ -72,22 +72,49 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  // PRD 4.3 statuses: Active / Pending Review / Deposit Taken / Rented / Expired / Rejected.
   List<Listing> get _active => _listings.where((l) => l.status == 'active').toList();
-  List<Listing> get _drafts => _listings.where((l) => l.status == 'draft' || l.status == 'pending' || l.status == 'pending_review' || l.status == 'rejected').toList();
-  List<Listing> get _leased => _listings.where((l) => l.status == 'leased').toList();
+  List<Listing> get _pending => _listings.where((l) => l.status == 'draft' || l.status == 'pending' || l.status == 'pending_review' || l.status == 'rejected').toList();
+  List<Listing> get _rented => _listings.where((l) => l.status == 'rented' || l.status == 'leased' || l.status == 'deposit_taken').toList();
+  List<Listing> get _expired => _listings.where((l) => l.status == 'expired' || l.status == 'archived').toList();
   int get _views => _listings.fold<int>(0, (sum, l) => sum + l.views);
 
   List<Listing> get _visible => switch (_tab) {
-        1 => _drafts,
-        2 => _leased,
+        1 => _pending,
+        2 => _rented,
+        3 => _expired,
         _ => _active,
       };
 
-  Future<void> _markLeased(Listing listing) async {
+  Future<void> _markRented(Listing listing) async {
     try {
       await context.read<AppState>().api.markLeased(listing.id);
       if (mounted) {
-        showToast(context, 'Marked as leased');
+        showToast(context, 'Marked as Rented — it stays visible for the grace period, then expires.');
+        _load();
+      }
+    } on ApiException catch (e) {
+      if (mounted) showToast(context, e.message);
+    }
+  }
+
+  Future<void> _markDeposit(Listing listing) async {
+    try {
+      await context.read<AppState>().api.updateListing(listing.id, {'status': 'deposit_taken'});
+      if (mounted) {
+        showToast(context, 'Marked as Deposit Taken — it stays visible for the grace period.');
+        _load();
+      }
+    } on ApiException catch (e) {
+      if (mounted) showToast(context, e.message);
+    }
+  }
+
+  Future<void> _reopen(Listing listing) async {
+    try {
+      await context.read<AppState>().api.updateListing(listing.id, {'status': 'active'});
+      if (mounted) {
+        showToast(context, 'Listing is Active again.');
         _load();
       }
     } on ApiException catch (e) {
@@ -307,8 +334,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   child: Row(
                     children: [
                       _tabButton('Active', 0, _active.length),
-                      _tabButton('Drafts', 1, _drafts.length),
-                      _tabButton('Leased', 2, _leased.length),
+                      _tabButton('Pending', 1, _pending.length),
+                      _tabButton('Rented', 2, _rented.length),
+                      _tabButton('Expired', 3, _expired.length),
                     ],
                   ),
                 ),
@@ -332,8 +360,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   icon: Icons.home_work_outlined,
                   title: switch (_tab) {
                     1 => 'Nothing waiting for review',
-                    2 => 'Nothing leased yet',
-                    _ => 'No live listings',
+                    2 => 'Nothing deposit-taken or rented',
+                    3 => 'Nothing expired',
+                    _ => 'No active listings',
                   },
                   body: 'Publish a listing and it will show up here with views and enquiries. New listings are reviewed by an admin before they go live.',
                   actionLabel: 'List a Property',
@@ -350,7 +379,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       listing: listing,
                       paidAddons: _canBuy,
                       onTap: () => Navigator.of(context).push(appRoute(ListingDetailScreen(listingId: listing.id, preview: listing))),
-                      onLease: () => _markLeased(listing),
+                      onLease: () => _markRented(listing),
+                      onDeposit: () => _markDeposit(listing),
+                      onReopen: () => _reopen(listing),
                       onRenew: () => _renew(listing),
                       onBoost: () => _boost(listing),
                       onFeature: () => _feature(listing),
@@ -450,6 +481,8 @@ class _ListingRow extends StatelessWidget {
     this.paidAddons = false,
     required this.onTap,
     required this.onLease,
+    required this.onDeposit,
+    required this.onReopen,
     required this.onRenew,
     required this.onBoost,
     required this.onFeature,
@@ -460,10 +493,28 @@ class _ListingRow extends StatelessWidget {
   final bool paidAddons;
   final VoidCallback onTap;
   final VoidCallback onLease;
+  final VoidCallback onDeposit;
+  final VoidCallback onReopen;
   final VoidCallback onRenew;
   final VoidCallback onBoost;
   final VoidCallback onFeature;
   final VoidCallback onShare;
+  int get _graceHours {
+    final until = listing.isDepositTaken ? listing.depositUntil : listing.rentedUntil;
+    if (until == null) return 0;
+    final ms = until - DateTime.now().millisecondsSinceEpoch;
+    return ms <= 0 ? 0 : (ms / 3600000).ceil();
+  }
+  String get _subtitle {
+    final base = '${listing.views} views · ${listing.suburb}';
+    if (listing.isDepositTaken) {
+      return '${listing.statusLabel}${_graceHours > 0 ? ' · leaves feed in ${_graceHours}h' : ''} · $base';
+    }
+    if (listing.isRented) {
+      return '${listing.statusLabel}${_graceHours > 0 ? ' · leaves feed in ${_graceHours}h' : ''} · $base';
+    }
+    return base;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -489,17 +540,20 @@ class _ListingRow extends StatelessWidget {
                         Text(listing.rentLabel, style: inter(15, weight: FontWeight.w800)),
                         Text(listing.wkSuffix, style: inter(11, color: Brand.muted)),
                         const Spacer(),
-                        if (listing.premium) const BadgePill('Featured', tone: BadgeTone.dark),
-                        if (listing.isLeased) const BadgePill('Leased', tone: BadgeTone.amber),
-                        if (listing.isPendingReview) const BadgePill('Pending review', tone: BadgeTone.amber),
+                        if (listing.premium && listing.status == 'active') const BadgePill('Featured', tone: BadgeTone.dark),
+                        if (listing.isDepositTaken) const BadgePill('Deposit Taken', tone: BadgeTone.amber),
+                        if (listing.isRented) const BadgePill('Rented', tone: BadgeTone.amber),
+                        if (listing.isPendingReview) const BadgePill('Pending Review', tone: BadgeTone.amber),
+                        if (listing.isExpired) const BadgePill('Expired', tone: BadgeTone.neutral),
                         if (listing.isRejected) const BadgePill('Rejected', tone: BadgeTone.red),
+                        if (listing.isArchived) const BadgePill('Archived', tone: BadgeTone.neutral),
                         if (listing.status == 'draft') const BadgePill('Draft', tone: BadgeTone.neutral),
                       ],
                     ),
                     const SizedBox(height: 2),
                     Text(listing.title, style: inter(13, weight: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis),
                     const SizedBox(height: 3),
-                    Text('${listing.views} views · ${listing.suburb}', style: inter(10.5, color: Brand.muted)),
+                    Text(_subtitle, style: inter(10.5, color: Brand.muted)),
                   ],
                 ),
               ),
@@ -510,8 +564,12 @@ class _ListingRow extends StatelessWidget {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: Brand.line)),
                 onSelected: (value) {
                   switch (value) {
+                    case 'deposit':
+                      onDeposit();
                     case 'lease':
                       onLease();
+                    case 'reopen':
+                      onReopen();
                     case 'renew':
                       onRenew();
                     case 'feature':
@@ -523,9 +581,17 @@ class _ListingRow extends StatelessWidget {
                   }
                 },
                 itemBuilder: (context) => [
-                  if (listing.status == 'active') const PopupMenuItem(value: 'lease', child: Text('Mark as leased')),
-                  if (listing.isPublic) const PopupMenuItem(value: 'renew', child: Text('Renew listing')),
-                  if (paidAddons && listing.isPublic) ...const [
+                  if (listing.status == 'active') ...const [
+                    PopupMenuItem(value: 'deposit', child: Text('Mark Deposit Taken')),
+                    PopupMenuItem(value: 'lease', child: Text('Mark as Rented')),
+                  ],
+                  if (listing.isDepositTaken) ...const [
+                    PopupMenuItem(value: 'lease', child: Text('Mark as Rented')),
+                    PopupMenuItem(value: 'reopen', child: Text('Reopen as Active')),
+                  ],
+                  if (listing.isRented) const PopupMenuItem(value: 'reopen', child: Text('Reopen as Active')),
+                  if (listing.status == 'active' || listing.isExpired) const PopupMenuItem(value: 'renew', child: Text('Renew listing')),
+                  if (paidAddons && listing.status == 'active') ...const [
                     PopupMenuItem(value: 'feature', child: Text('Feature for \$8 / 7 days')),
                     PopupMenuItem(value: 'boost', child: Text('Boost for \$19.99')),
                   ],

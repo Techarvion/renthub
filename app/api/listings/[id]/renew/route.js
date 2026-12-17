@@ -5,8 +5,10 @@ import { AGENT_LISTING_PLAN, LANDLORD_LISTING_PLAN } from "@/lib/pricing.js";
 
 export const dynamic = "force-dynamic";
 
-// Renew an active listing. Landlord listings get another free 7-day window;
-// agent listings require (and consume) a new paid 4-week credit.
+// Renew an active or expired listing (PRD 4.5 / open question 7). Landlord
+// listings get another free 7-day window; agent listings require (and consume)
+// a new paid 4-week credit. Pending, rejected and archived listings cannot be
+// renewed — those must go through review.
 export async function POST(req, ctx) {
   const { id } = await ctx.params;
   const { user, response } = await requireUser(req);
@@ -17,15 +19,19 @@ export async function POST(req, ctx) {
   if (row.landlord_id !== user.id && user.role !== "admin") return fail("Not permitted", 403);
   // Renewal keeps an approved listing live; it must never be a shortcut around
   // admin approval for pending/rejected/archived listings.
-  if (user.role !== "admin" && !["active", "leased"].includes(row.status)) {
+  if (user.role !== "admin" && !["active", "expired"].includes(row.status)) {
     return fail(
       row.status === "rejected"
         ? "This listing was rejected. Edit it and resubmit for review from your dashboard."
         : row.status === "pending_review"
           ? "This listing is waiting for admin review. It can be renewed once approved."
-          : "Archived listings need to be resubmitted for review before they can go live again.",
+          : row.status === "archived"
+            ? "Archived listings need to be resubmitted for review before they can go live again."
+            : row.status === "deposit_taken" || row.status === "rented"
+              ? "This listing is already marked as taken. You can renew it after it expires."
+              : "This listing cannot be renewed in its current state.",
       409,
-      { code: "NEEDS_REVIEW" }
+      { code: "NOT_RENEWABLE" }
     );
   }
 
@@ -62,8 +68,8 @@ export async function POST(req, ctx) {
       if (consumed.changes !== 1) throw new Error("Agent renewal credit could not be consumed");
     }
     db.prepare(
-      `UPDATE listings SET status='active', leased_at=NULL, leased_until=NULL, expires_at=?,
-       listing_plan=?, listing_fee_cents=?, listing_paid_at=? WHERE id=?`
+      `UPDATE listings SET status='active', rented_at=NULL, rented_until=NULL, deposit_taken_at=NULL, deposit_until=NULL,
+       rejection_reason=NULL, expires_at=?, listing_plan=?, listing_fee_cents=?, listing_paid_at=? WHERE id=?`
     ).run(
       expiresAt,
       isAgent ? AGENT_LISTING_PLAN.id : LANDLORD_LISTING_PLAN.id,

@@ -1,16 +1,21 @@
 import { getDb } from "@/lib/db.js";
 import { requireRole, ok, fail, publicListing, safeJson } from "@/lib/http.js";
+import { ensureFresh } from "@/lib/scheduler.js";
+import { LISTING_STATUSES } from "@/lib/listing-status.js";
 
 export const dynamic = "force-dynamic";
 
-const STATUSES = ["pending_review", "active", "rejected", "leased", "archived"];
+const STATUSES = [...LISTING_STATUSES];
 
-// Admin: listing moderation queue. `?status=pending_review|active|rejected|leased|archived`.
+// Admin: listing moderation queue.
+// `?status=pending_review|active|deposit_taken|rented|expired|rejected|archived`.
 export async function GET(req) {
   const { response } = await requireRole(req, ["admin"]);
   if (response) return response;
+  ensureFresh();
   const p = req.nextUrl.searchParams;
-  const status = p.get("status");
+  const rawStatus = p.get("status");
+  const status = rawStatus === "leased" ? "rented" : rawStatus;
   if (status && !STATUSES.includes(status)) {
     return fail(`status must be one of ${STATUSES.join("|")}`, 422);
   }
@@ -23,6 +28,8 @@ export async function GET(req) {
   for (const s of STATUSES) {
     counts[s] = db.prepare("SELECT COUNT(*) c FROM listings WHERE status = ?").get(s).c;
   }
+  // Convenience aliases for older clients/UI.
+  counts.leased = counts.rented;
   const listings = rows.map((r) => {
     const owner = db.prepare("SELECT * FROM users WHERE id = ?").get(r.landlord_id);
     return {

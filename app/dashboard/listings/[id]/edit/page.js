@@ -283,7 +283,14 @@ function EditListingInner() {
   return (
     <DashboardShell
       title="Edit listing"
-      subtitle={`${money(listing.rentPerWeek)}/wk · ${listing.suburb} · ${listing.status === "rejected" ? "saving resubmits it for admin review" : listing.status === "pending_review" ? "waiting for admin review" : "changes go live immediately"}`}
+      subtitle={`${money(listing.rentPerWeek)}/wk · ${listing.suburb} · ${
+        listing.status === "rejected" ? "saving resubmits it for admin review"
+          : listing.status === "pending_review" ? "waiting for admin review"
+          : listing.status === "expired" || listing.status === "archived" ? "saving resubmits it for admin review"
+          : listing.status === "deposit_taken" ? "Deposit Taken — visible until the grace period ends"
+          : listing.status === "rented" ? "Rented — visible until the grace period ends"
+          : "changes go live immediately"
+      }`}
       actions={
         <Link href="/dashboard" className="btn btn-ghost btn-sm">
           Cancel

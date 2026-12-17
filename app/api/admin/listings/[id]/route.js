@@ -42,7 +42,8 @@ export async function PATCH(req, ctx) {
     const plan = planForLister(isAgent ? "agent" : "landlord");
     const expiresAt = t + plan.durationDays * 24 * 60 * 60 * 1000;
     db.prepare(
-      `UPDATE listings SET status = 'active', expires_at = ?, leased_at = NULL, leased_until = NULL,
+      `UPDATE listings SET status = 'active', expires_at = ?, rented_at = NULL, rented_until = NULL,
+         deposit_taken_at = NULL, deposit_until = NULL,
          rejection_reason = NULL, reviewed_by = ?, reviewed_at = ?,
          agent_review_status = CASE WHEN agent_review_status = 'pending' THEN 'allowed' ELSE agent_review_status END,
          agent_review_reason = CASE WHEN agent_review_status = 'pending' THEN NULL ELSE agent_review_reason END
@@ -55,7 +56,7 @@ export async function PATCH(req, ctx) {
   }
 
   if (action === "reject") {
-    if (!["pending_review", "active", "leased"].includes(row.status)) {
+    if (!["pending_review", "active", "deposit_taken", "rented"].includes(row.status)) {
       return fail("Only pending or live listings can be rejected", 409);
     }
     const reason = sanitizeText(body?.reason || "").slice(0, 300) ||
@@ -72,7 +73,7 @@ export async function PATCH(req, ctx) {
   }
 
   // archive: take a live listing down
-  if (!["active", "leased", "pending_review"].includes(row.status)) {
+  if (!["pending_review", "active", "deposit_taken", "rented"].includes(row.status)) {
     return fail("Only live or pending listings can be archived", 409);
   }
   db.prepare("UPDATE listings SET status = 'archived' WHERE id = ?").run(id);

@@ -19,7 +19,7 @@ const PRIMARY = [
 
 const CREATE = [
   { href: "/dashboard/listings/new", label: "New listing", icon: "plus", roles: ["landlord", "agent"] },
-  { href: "/dashboard/billing", label: "Billing", icon: "list", roles: ["landlord", "agent"] },
+  { href: "/dashboard/billing", label: "Billing & receipts", icon: "list", roles: ["landlord", "agent", "tenant"] },
   { href: "/dashboard/posts/new", label: "Post a request", icon: "list", roles: ["tenant"] },
 ];
 

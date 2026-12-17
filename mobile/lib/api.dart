@@ -202,6 +202,9 @@ class ApiClient {
   Future<void> featureListing(String id) => _request('POST', '/api/listings/$id/feature');
   Future<void> buyAgentBadge() => _request('POST', '/api/account/agent-badge');
   Future<Map<String, dynamic>> listingCredits() => _request('GET', '/api/listing-credits');
+  /// The signed-in user's payment history and listing passes, with signed
+  /// receipt URLs for every paid transaction.
+  Future<Map<String, dynamic>> myPayments() => _request('GET', '/api/me/payments');
   Future<Map<String, dynamic>> paymentCapabilities() => _request('GET', '/api/payments/capabilities');
   Future<Map<String, dynamic>> authProviders() => _request('GET', '/api/auth/providers');
 

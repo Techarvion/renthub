@@ -1,12 +1,12 @@
 import { getDb, now, audit, uid } from "@/lib/db.js";
 import { requireUser, fail, ok, readJson, publicListing } from "@/lib/http.js";
 import { adapters } from "@/lib/adapters.js";
-import { LEASED_BUFFER_MS } from "@/lib/scheduler.js";
+import { RENTED_GRACE_MS } from "@/lib/scheduler.js";
 
 export const dynamic = "force-dynamic";
 
-// Pay-then-lease: the tenant pays the lease holding fee (two-step charge) and only
-// then is the property marked as leased. A declined or unconfirmed payment never
+// Pay-then-rent: the tenant pays the lease holding fee (two-step charge) and only
+// then is the property marked as Rented (24h grace, then Expired). A declined or unconfirmed payment never
 // grants the lease.
 const LEASE_FEE_CENTS = Number(process.env.LEASE_FEE_CENTS || 6000); // $60 holding fee
 
@@ -52,8 +52,8 @@ export async function POST(req, ctx) {
     audit(user.id, "listing.lease-payment", "listing", id, { provider: create.provider, amountCents: LEASE_FEE_CENTS, intent: create.intentId, status: failedStatus, reason: e.code || "unknown" });
     return fail(
       e.code === "card_declined"
-        ? "Your card was declined. The property was not leased and no charge was made."
-        : "Payment could not be completed. The property was not leased.",
+        ? "Your card was declined. The property was not marked as rented and no charge was made."
+        : "Payment could not be completed. The property was not marked as rented.",
       402,
       { code: "PAYMENT_FAILED" }
     );
@@ -61,7 +61,7 @@ export async function POST(req, ctx) {
 
   const t = now();
   db.prepare("UPDATE payments SET status = ?, updated_at = ?, intent_id = ? WHERE id = ?").run(charge.status, now(), charge.intent, ledgerId);
-  db.prepare("UPDATE listings SET status='leased', leased_at=?, leased_until=? WHERE id=?").run(t, t + LEASED_BUFFER_MS, id);
+  db.prepare("UPDATE listings SET status='rented', rented_at=?, rented_until=? WHERE id=?").run(t, t + RENTED_GRACE_MS, id);
   audit(user.id, "listing.lease-payment", "listing", id, { provider: charge.provider, amountCents: LEASE_FEE_CENTS, intent: charge.intent, tenantId: user.id });
   const updated = db.prepare("SELECT * FROM listings WHERE id = ?").get(id);
   return ok({ listing: publicListing(updated, user), charge, paymentId: ledgerId, leaseFeeCents: LEASE_FEE_CENTS });

@@ -10,6 +10,7 @@ import '../widgets/brand.dart';
 import '../widgets/common.dart';
 import 'admin_sync.dart';
 import 'auth.dart';
+import 'billing.dart';
 import 'dashboard.dart';
 import 'enquiries.dart';
 import 'inspections.dart';
@@ -172,6 +173,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
             title: 'Notifications',
             subtitle: state.unreadNotifications > 0 ? '${state.unreadNotifications} unread' : 'You’re up to date',
             onTap: () => Navigator.of(context).push(appRoute(const NotificationsScreen())),
+          ),
+          const SizedBox(height: 10),
+          _ActionCard(
+            icon: Icons.receipt_long_outlined,
+            title: 'Billing & receipts',
+            subtitle: 'Payment history and downloadable PDF receipts',
+            onTap: () => Navigator.of(context).push(appRoute(const BillingScreen())),
           ),
           const SizedBox(height: 24),
           const Hairline(),

@@ -357,14 +357,26 @@ t('CRUD-01', 'landlord can create a listing with 6 photos', async () => {
 t('CRUD-02', 'agent listing requires the $8 credit; paid agent listing starts pending_review', async () => {
   // QA feedback round (17 Dec 2026): agent accounts are pay-per-listing — no
   // free agent publishing, and every new listing waits for admin approval.
-  const blocked = await createListing({ token: tokens.agent, overrides: { title: 'QA agent listing — paywall probe' } });
-  assertStatus(blocked, 402);
-  assert(blocked.json?.code === 'AGENT_PAYMENT_REQUIRED', 'missing AGENT_PAYMENT_REQUIRED');
-  const buy = await req('POST', '/api/listing-credits', { token: tokens.agent, body: { plan: 'agent-4-week' } });
+  // A previous suite (e.g. receipts-check) may have left a paid, unconsumed
+  // credit on the demo agent, in which case the paywall cannot be probed — the
+  // publish still has to land as pending_review.
+  const credits = await req('GET', '/api/listing-credits', { token: tokens.agent });
+  const existingCredit = (credits.json?.data?.available ?? 0) > 0;
+  let paywall = null;
+  if (!existingCredit) {
+    const blocked = await createListing({ token: tokens.agent, overrides: { title: 'QA agent listing — paywall probe' } });
+    assertStatus(blocked, 402);
+    assert(blocked.json?.code === 'AGENT_PAYMENT_REQUIRED', 'missing AGENT_PAYMENT_REQUIRED');
+    paywall = blocked.status;
+  }
+  let buy = { status: 200, json: { data: { paid: true, sandbox: true } } };
+  if (!existingCredit) {
+    buy = await req('POST', '/api/listing-credits', { token: tokens.agent, body: { plan: 'agent-4-week' } });
+  }
   // Dev/sandbox settles immediately; production returns a hosted Checkout URL.
   const paid = buy.status === 200 && buy.json?.data?.paid === true;
   if (!paid) {
-    return { paywall: blocked.status, creditPurchase: buy.status, checkout: typeof buy.json?.data?.checkoutUrl === 'string' };
+    return { paywall, existingCredit, creditPurchase: buy.status, checkout: typeof buy.json?.data?.checkoutUrl === 'string' };
   }
   const r = await createListing({ token: tokens.agent, overrides: { title: 'QA agent listing — paid credit' } });
   assertStatus(r, 201);
@@ -372,7 +384,7 @@ t('CRUD-02', 'agent listing requires the $8 credit; paid agent listing starts pe
   assert(listing.status === 'pending_review', `expected pending_review got ${listing.status}`);
   assert(listing.landlord?.isAgent === true, 'landlord.isAgent not true');
   createdIds.push({ id: listing.id, token: tokens.agent });
-  return { paywall: blocked.status, id: listing.id, status: listing.status, buyer: buy.json?.data?.sandbox === true ? 'sandbox' : 'stripe' };
+  return { paywall, existingCredit, id: listing.id, status: listing.status, buyer: buy.json?.data?.sandbox === true ? 'sandbox' : 'stripe' };
 }, { severity: 'S1' });
 
 t('CRUD-03', 'create listing with 7 photos -> 422 PHOTO_LIMIT (no silent truncation)', async () => {

@@ -26,9 +26,12 @@ function StatCard({ label, value, hint, icon }) {
 }
 
 function StatusBadge({ status }) {
+  // PRD 4.3 statuses: Pending Review, Active, Deposit Taken, Rented, Expired, Rejected.
   if (status === "active") return <span className="badge-verified">Active</span>;
-  if (status === "leased") return <span className="badge-leased">Leased</span>;
-  if (status === "pending_review" || status === "pending") return <span className="badge-leased">Pending review</span>;
+  if (status === "pending_review" || status === "pending") return <span className="badge-leased">Pending Review</span>;
+  if (status === "deposit_taken") return <span className="badge-leased">Deposit Taken</span>;
+  if (status === "rented" || status === "leased") return <span className="badge-leased">Rented</span>;
+  if (status === "expired") return <span className="badge-muted">Expired</span>;
   if (status === "rejected") return <span className="badge bg-red-soft text-red">Rejected</span>;
   if (status === "archived") return <span className="badge-muted">Archived</span>;
   return <span className="badge-muted">{status || "Draft"}</span>;
@@ -71,6 +74,15 @@ function listingStatusNotice(l) {
     if (l.rejectionReason) lines.push({ text: `Reason: ${l.rejectionReason}`, tone: "error" });
     return lines;
   }
+  if (l.status === "deposit_taken") {
+    return [{ text: "A deposit has been taken. The listing stays visible in the marketplace for the deposit grace period, then becomes Expired.", tone: "muted" }];
+  }
+  if (l.status === "rented" || l.status === "leased") {
+    return [{ text: "Marked as Rented. It stays visible for the rented grace period, then becomes Expired.", tone: "muted" }];
+  }
+  if (l.status === "expired") {
+    return [{ text: "This listing's run has ended and it is off the marketplace. Renew it to put it back on the market.", tone: "muted" }];
+  }
   return null;
 }
 
@@ -78,12 +90,20 @@ function expiryInfo(l) {
   if (l.status === "pending_review" || l.status === "pending") return { text: "Not public yet" };
   if (l.status === "rejected") return { text: "Not public" };
   if (l.status === "archived") return { text: "Archived" };
-  if (l.status === "leased") {
-    if (l.leasedUntil) {
-      const ms = l.leasedUntil - Date.now();
-      if (ms > 0) return { text: `Leaves feed in ${Math.max(1, Math.ceil(ms / 3600000))}h` };
-    }
-    return { text: "Leased" };
+  if (l.status === "expired") return { text: "Expired — renew to relist", soon: true };
+  if (l.status === "deposit_taken") {
+    const until = l.depositUntil;
+    const ms = until ? until - Date.now() : 0;
+    return ms > 0
+      ? { text: `Deposit taken · leaves feed in ${Math.max(1, Math.ceil(ms / 3600000))}h`, soon: true }
+      : { text: "Deposit taken", soon: true };
+  }
+  if (l.status === "rented" || l.status === "leased") {
+    const until = l.rentedUntil || l.leasedUntil;
+    const ms = until ? until - Date.now() : 0;
+    return ms > 0
+      ? { text: `Rented · leaves feed in ${Math.max(1, Math.ceil(ms / 3600000))}h`, soon: true }
+      : { text: "Rented", soon: true };
   }
   if (!l.expiresAt) return { text: "No expiry" };
   const ms = l.expiresAt - Date.now();
@@ -248,38 +268,57 @@ function ListingActions({ listing: l, onChange, creditAvailable = false }) {
             disabled={!!busy}
             onClick={() =>
               call(
-                `/api/listings/${l.id}/lease`,
-                "lease",
-                "Marked as leased. It stays visible for 24 hours.",
-                "Mark this listing as leased? It stays visible for 24 hours, then leaves the public feed.",
-                "Mark leased"
+                `/api/listings/${l.id}/deposit`,
+                "deposit",
+                "Marked as Deposit Taken. It stays visible for the grace period.",
+                "Mark this listing as Deposit Taken? It stays visible to renters for the deposit grace period, then becomes Expired.",
+                "Mark Deposit Taken"
               )
             }
-            title="Mark this listing as leased"
+            title="Mark this listing as Deposit Taken"
             className="btn btn-secondary btn-sm !h-8 shrink-0 !px-2.5 !text-[12px]"
           >
-            {busy === "lease" ? "…" : "Leased"}
+            {busy === "deposit" ? "…" : "Deposit taken"}
           </button>
           <button
             type="button"
             disabled={!!busy}
             onClick={() =>
               call(
-                `/api/listings/${l.id}/deposit`,
-                "deposit",
-                "Marked deposit taken. It stays visible for 24 hours.",
-                "Mark this listing deposit taken? It stays visible for 24 hours, then leaves the public feed.",
-                "Deposit taken"
+                `/api/listings/${l.id}/lease`,
+                "lease",
+                "Marked as Rented. It stays visible for the grace period.",
+                "Mark this listing as Rented? It stays visible to renters for the rented grace period, then becomes Expired.",
+                "Mark Rented"
               )
             }
-            title="Mark this listing deposit taken"
+            title="Mark this listing as Rented"
             className="btn btn-secondary btn-sm !h-8 shrink-0 !px-2.5 !text-[12px]"
           >
-            {busy === "deposit" ? "…" : "Deposit"}
+            {busy === "lease" ? "…" : "Mark Rented"}
           </button>
         </>
       )}
-      {l.status === "leased" && (
+      {l.status === "deposit_taken" && (
+        <button
+          type="button"
+          disabled={!!busy}
+          onClick={() =>
+            call(
+              `/api/listings/${l.id}/lease`,
+              "lease",
+              "Marked as Rented. It stays visible for the grace period.",
+              "Mark this listing as Rented? It stays visible to renters for the rented grace period, then becomes Expired.",
+              "Mark Rented"
+            )
+          }
+          title="Mark this listing as Rented"
+          className="btn btn-secondary btn-sm !h-8 shrink-0 !px-2.5 !text-[12px]"
+        >
+          {busy === "lease" ? "…" : "Mark Rented"}
+        </button>
+      )}
+      {l.status === "expired" && (
         <button
           type="button"
           disabled={!!busy}
@@ -289,14 +328,15 @@ function ListingActions({ listing: l, onChange, creditAvailable = false }) {
               "renew",
               relistDone,
               agentRenewal
-                ? "Relist this agent listing with a new $8 four-week credit?"
-                : "Relist this property for 7 days?",
-              "Relist"
+                ? "Renew this expired agent listing with a new $8 four-week credit?"
+                : "Renew this expired listing for another 7 days?",
+              "Renew"
             )
           }
-          className="btn btn-secondary btn-sm !h-8 shrink-0 !px-2.5 !text-[12px]"
+          title={agentRenewal ? "Renew this agent listing with a new $8 four-week credit" : "Renew this listing for another 7 days"}
+          className="btn btn-primary btn-sm !h-8 shrink-0 !px-3 !text-[12px]"
         >
-          {busy === "renew" ? "…" : "Relist"}
+          {busy === "renew" ? "…" : "Renew"}
         </button>
       )}
       <div className="relative">
@@ -319,7 +359,7 @@ function ListingActions({ listing: l, onChange, creditAvailable = false }) {
               className="fixed inset-0 z-20 cursor-default"
             />
             <div className="absolute right-0 top-9 z-30 w-52 overflow-hidden rounded-xl border border-line bg-paper py-1 shadow-md">
-              {l.status === "active" && (
+              {["active", "expired"].includes(l.status) && (
                 <>
                   <button
                     type="button"
@@ -328,7 +368,7 @@ function ListingActions({ listing: l, onChange, creditAvailable = false }) {
                       call(
                         `/api/listings/${l.id}/renew`,
                         "renew",
-                        renewDone,
+                        l.status === "expired" ? relistDone : renewDone,
                         agentRenewal
                           ? "Renew this agent listing with a new $8 four-week credit?"
                           : "Renew this listing for another 7 days?",
@@ -339,41 +379,64 @@ function ListingActions({ listing: l, onChange, creditAvailable = false }) {
                   >
                     {busy === "renew" ? "Renewing…" : "Renew listing"}
                   </button>
-                  <button
-                    type="button"
-                    disabled={!!busy}
-                    onClick={() =>
-                      call(
-                        `/api/listings/${l.id}/feature`,
+                  {l.status === "active" && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={!!busy}
+                        onClick={() =>
+                          call(
+                            `/api/listings/${l.id}/feature`,
                         "feature",
-                        "Featured badge added for 7 days.",
-                        "Add the $8 featured badge for 7 days? You'll be taken to Stripe's secure checkout to pay.",
-                        "Feature for $8"
-                      )
-                    }
-                    className={menuItem}
-                  >
-                    {busy === "feature" ? "Opening checkout…" : "Feature for $8"}
-                  </button>
-                  {!l.premium && (
-                    <button
-                      type="button"
-                      disabled={!!busy}
-                      onClick={() =>
-                        call(
-                          `/api/listings/${l.id}/boost`,
-                          "boost",
-                          "Premium boost applied.",
-                          "Add the $19.99 premium boost? You'll be taken to Stripe's secure checkout to pay.",
-                          "Boost for $19.99"
-                        )
-                      }
-                      className={menuItem}
-                    >
-                      {busy === "boost" ? "Opening checkout…" : "Boost for $19.99"}
-                    </button>
+                            "Featured badge added for 7 days.",
+                            "Add the $8 featured badge for 7 days? You'll be taken to Stripe's secure checkout to pay.",
+                            "Feature for $8"
+                          )
+                        }
+                        className={menuItem}
+                      >
+                        {busy === "feature" ? "Opening checkout…" : "Feature for $8"}
+                      </button>
+                      {!l.premium && (
+                        <button
+                          type="button"
+                          disabled={!!busy}
+                          onClick={() =>
+                            call(
+                              `/api/listings/${l.id}/boost`,
+                              "boost",
+                              "Premium boost applied.",
+                              "Add the $19.99 premium boost? You'll be taken to Stripe's secure checkout to pay.",
+                              "Boost for $19.99"
+                            )
+                          }
+                          className={menuItem}
+                        >
+                          {busy === "boost" ? "Opening checkout…" : "Boost for $19.99"}
+                        </button>
+                      )}
+                    </>
                   )}
                 </>
+              )}
+              {["deposit_taken", "rented"].includes(l.status) && (
+                <button
+                  type="button"
+                  disabled={!!busy}
+                  onClick={() =>
+                    request(
+                      "PATCH",
+                      `/api/listings/${l.id}`,
+                      "reopen",
+                      "Listing is Active again.",
+                      "Reopen this listing as Active? The deposit/rented grace window is cleared.",
+                      "Reopen listing"
+                    )
+                  }
+                  className={menuItem}
+                >
+                  Reopen as Active
+                </button>
               )}
               {l.status !== "archived" ? (
                 <button
@@ -400,9 +463,9 @@ function ListingActions({ listing: l, onChange, creditAvailable = false }) {
                       "PATCH",
                       `/api/listings/${l.id}`,
                       "restore",
-                      "Listing restored to the feed.",
-                      "Restore this listing to the public feed?",
-                      "Restore"
+                      "Listing submitted for review.",
+                      "Resubmit this archived listing for review? It goes back to Pending Review and an admin approves it before it is public again.",
+                      "Resubmit for review"
                     )
                   }
                   className={menuItem}
@@ -502,7 +565,10 @@ function LandlordDashboard() {
   const active = data.listings.filter((l) => l.status === "active");
   const pendingReview = data.listings.filter((l) => l.status === "pending_review" || l.status === "pending");
   const rejected = data.listings.filter((l) => l.status === "rejected");
-  const leased = data.listings.filter((l) => l.status === "leased");
+  const depositTaken = data.listings.filter((l) => l.status === "deposit_taken");
+  const rented = data.listings.filter((l) => l.status === "rented" || l.status === "leased");
+  const expired = data.listings.filter((l) => l.status === "expired");
+  const archived = data.listings.filter((l) => l.status === "archived");
   const views = data.listings.reduce((sum, l) => sum + (l.views || 0), 0);
   const upcoming = data.inspections.filter((i) => i.status === "booked" && i.slotStart > Date.now());
   // The badge endpoint is authoritative; fall back to the auth user shape when
@@ -514,9 +580,12 @@ function LandlordDashboard() {
   const filters = [
     ["all", `All (${data.listings.length})`],
     ["active", `Active (${active.length})`],
-    ...(pendingReview.length ? [["pending_review", `Pending review (${pendingReview.length})`]] : []),
+    ...(pendingReview.length ? [["pending_review", `Pending Review (${pendingReview.length})`]] : []),
+    ...(depositTaken.length ? [["deposit_taken", `Deposit Taken (${depositTaken.length})`]] : []),
+    ...(rented.length ? [["rented", `Rented (${rented.length})`]] : []),
+    ...(expired.length ? [["expired", `Expired (${expired.length})`]] : []),
     ...(rejected.length ? [["rejected", `Rejected (${rejected.length})`]] : []),
-    ["leased", `Leased (${leased.length})`],
+    ...(archived.length ? [["archived", `Archived (${archived.length})`]] : []),
   ];
   const currentFilter = filters.some(([id]) => id === listFilter) ? listFilter : "all";
   const visibleListings = data.listings.filter((l) =>
@@ -524,7 +593,9 @@ function LandlordDashboard() {
       ? true
       : currentFilter === "pending_review"
         ? l.status === "pending_review" || l.status === "pending"
-        : l.status === currentFilter
+        : currentFilter === "rented"
+          ? l.status === "rented" || l.status === "leased"
+          : l.status === currentFilter
   );
 
   return (
@@ -534,8 +605,8 @@ function LandlordDashboard() {
           label="Active listings"
           value={active.length}
           hint={
-            pendingReview.length
-              ? `${pendingReview.length} awaiting review · ${data.listings.length} total`
+            pendingReview.length || depositTaken.length || rented.length
+              ? `${pendingReview.length} pending · ${depositTaken.length + rented.length} in grace · ${data.listings.length} total`
               : `${data.listings.length} total`
           }
           icon="home"
@@ -586,7 +657,7 @@ function LandlordDashboard() {
           <div>
             <h2 className="font-display text-[22px] font-black tracking-tight text-ink">Your listings</h2>
             <p className="mt-1 text-[13px] text-ink-soft">
-              Review status and expiry at a glance. Each listing runs on a 7-day cycle.
+              Review status and expiry at a glance. Landlord listings run for 7 days; agent listings run for 28 days.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -728,10 +799,12 @@ function LandlordDashboard() {
             </div>
           </div>
         )}
-        {leased.length > 0 && (
+        {(depositTaken.length > 0 || rented.length > 0 || expired.length > 0) && (
           <p className="mt-3 text-[12px] text-muted">
-            {leased.length} leased {leased.length === 1 ? "listing is" : "listings are"} kept visible for 24 hours
-            after leasing, then archived.
+            {depositTaken.length > 0 && `${depositTaken.length} deposit-taken `}
+            {rented.length > 0 && `${rented.length} rented `}
+            {(depositTaken.length > 0 || rented.length > 0) && "stay visible for their grace period then become Expired. "}
+            {expired.length > 0 && `${expired.length} expired ${expired.length === 1 ? "listing is" : "listings are"} off the marketplace — renew to relist.`}
           </p>
         )}
       </section>

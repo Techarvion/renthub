@@ -242,7 +242,7 @@ export default function ListingDetailPage() {
           <EmptyState
             icon="search"
             title="This listing isn't available"
-            body="It may have been leased, archived or removed. Plenty of other places are looking for a tenant."
+            body="It may have expired, been rented, archived or removed. Plenty of other places are looking for a tenant."
             action={
               <Link href="/browse" className="btn btn-primary btn-sm">
                 Browse rentals
@@ -258,8 +258,8 @@ export default function ListingDetailPage() {
   const l = listing;
   const synced = l.source === "facebook";
   const isAgent = !synced && (l.landlord?.isAgent === true || l.landlord?.agentBadge === true);
-  const leased = l.status === "leased";
-  const depositTaken = !!l.depositTaken;
+  const rented = l.status === "rented" || l.status === "leased";
+  const depositTaken = l.status === "deposit_taken" || (!!l.depositTaken && l.status === "active");
   const longDescription = (l.description || "").length > 460;
   const description = expanded || !longDescription ? l.description : `${l.description.slice(0, 460).trim()}…`;
   const mapPoints = [{ id: l.id, lat: l.lat, lng: l.lng, price: l.rentPerWeek, label: l.suburb }];
@@ -358,9 +358,8 @@ export default function ListingDetailPage() {
             {/* title block */}
             <div className="mt-6">
               <div className="flex flex-wrap items-center gap-1.5">
-                {leased && <span className="badge-leased">Leased</span>}
-                {!leased && depositTaken && <span className="badge-leased">Deposit taken</span>}
-                {!leased && depositTaken && <span className="badge-leased">Deposit taken</span>}
+                {rented && <span className="badge-leased">Rented</span>}
+                {depositTaken && <span className="badge-leased">Deposit Taken</span>}
                 {synced && <span className="badge-synced">Synced from Facebook</span>}
                 {l.landlord?.verified && !synced && <span className="badge-verified">Verified landlord</span>}
                 {isAgent && <span className="badge-agent">Agent</span>}
@@ -571,9 +570,8 @@ export default function ListingDetailPage() {
                     )}
                   </p>
                 </div>
-                {leased && <span className="badge-leased">Leased</span>}
-                {!leased && depositTaken && <span className="badge-leased">Deposit taken</span>}
-                {!leased && depositTaken && <span className="badge-leased">Deposit taken</span>}
+                {rented && <span className="badge-leased">Rented</span>}
+                {depositTaken && <span className="badge-leased">Deposit Taken</span>}
               </div>
               <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-line pt-4 text-[13px]">
                 <div>

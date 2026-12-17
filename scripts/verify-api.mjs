@@ -259,6 +259,12 @@ async function main() {
   const listings = feed.json?.data?.listings || [];
   check("GET /api/listings returns 200", feed.status === 200);
   check("feed has at least 12 listings", listings.length >= 12, `got ${listings.length}`);
+  check(
+    "public feed only contains public PRD statuses (active / deposit_taken / rented)",
+    listings.every((l) => ["active", "deposit_taken", "rented"].includes(l.status)),
+    [...new Set(listings.map((l) => l.status))].join(",")
+  );
+  check("public listings carry a statusLabel", listings.every((l) => typeof l.statusLabel === "string" && l.statusLabel.length > 0));
   const badShape = listings.find((l) => !isListingShape(l));
   check("every feed listing has v3 shape (source/photoCount/music/landlord)", !badShape, badShape?.id);
   const photoCounts = listings.map((l) => l.photoCount);
@@ -422,6 +428,37 @@ async function main() {
   // Clean up the listing this script just created (soft delete) so repeated
   // verification runs do not accumulate test listings in the demo feed.
   if (agentListing?.id) {
+    // PRD 4.4 + 4.5 / open question 7: an expired agent listing renews by
+    // purchasing a new 4-week credit. (New listings start pending_review, so
+    // approve the paid agent listing first.)
+    const approveAgent = await api("PATCH", `/api/admin/listings/${agentListing.id}`, { token: admin.token, body: { action: "approve" } });
+    check(
+      "admin approves the paid agent listing",
+      approveAgent.status === 200 && approveAgent.json?.data?.listing?.status === "active",
+      `HTTP ${approveAgent.status} ${approveAgent.json?.error || ""}`
+    );
+    const renewCredit = await api("POST", "/api/listing-credits", { token: agent.token, body: { plan: "agent-4-week" } });
+    check("agent can buy a new credit for an expired listing", renewCredit.status === 200 && renewCredit.json?.data?.paid === true, `HTTP ${renewCredit.status}`);
+    try {
+      const { getDb } = await import("../lib/db.js");
+      getDb().prepare("UPDATE listings SET expires_at = ? WHERE id = ?").run(Date.now() - 60_000, agentListing.id);
+    } catch { /* best-effort time travel */ }
+    const expiredForOwner = await api("GET", `/api/listings/${agentListing.id}`, { token: agent.token });
+    check(
+      "ended listing shows Expired to its owner",
+      expiredForOwner.status === 200 && expiredForOwner.json?.data?.listing?.status === "expired",
+      `HTTP ${expiredForOwner.status} ${expiredForOwner.json?.data?.listing?.status || ""}`
+    );
+    const expiredForPublic = await api("GET", `/api/listings/${agentListing.id}`);
+    check("expired listing is hidden from the public", expiredForPublic.status === 404, `HTTP ${expiredForPublic.status}`);
+    const renewExpired = await api("POST", `/api/listings/${agentListing.id}/renew`, { token: agent.token });
+    check(
+      "expired agent listing renews with the new credit",
+      renewExpired.status === 200 &&
+        renewExpired.json?.data?.listing?.status === "active" &&
+        Number(renewExpired.json?.data?.listing?.expiresAt) > Date.now(),
+      `HTTP ${renewExpired.status} ${renewExpired.json?.error || ""}`
+    );
     const cleanup = await api("DELETE", `/api/listings/${agentListing.id}`, { token: agent.token });
     check("DELETE /api/listings/:id archives the caller's listing", cleanup.status === 200 && cleanup.json?.data?.archived === true, `HTTP ${cleanup.status}`);
     // The DELETE endpoint is a soft archive (row retained by design). As a test
@@ -530,7 +567,34 @@ async function main() {
     const approveSuspected = await api("PATCH", `/api/admin/listings/${suspectedListing.id}`, { token: admin.token, body: { action: "approve" } });
     check("approved suspected listing goes live", approveSuspected.status === 200 && approveSuspected.json?.data?.listing?.status === "active", `HTTP ${approveSuspected.status}`);
     const deposit = await api("POST", `/api/listings/${suspectedListing.id}/deposit`, { token: landlord.token });
-    check("deposit taken keeps the listing active with a 24h buffer", deposit.status === 200 && deposit.json?.data?.listing?.depositTaken === true && Number(deposit.json?.data?.listing?.depositUntil) > Date.now(), `HTTP ${deposit.status}`);
+    check(
+      "deposit taken moves the listing to Deposit Taken with a grace window",
+      deposit.status === 200 &&
+        deposit.json?.data?.listing?.status === "deposit_taken" &&
+        deposit.json?.data?.listing?.depositTaken === true &&
+        Number(deposit.json?.data?.listing?.depositUntil) > Date.now(),
+      `HTTP ${deposit.status} ${deposit.json?.data?.listing?.status || ""}`
+    );
+    const depositPublic = await api("GET", `/api/listings/${suspectedListing.id}`);
+    check(
+      "deposit-taken listing stays public during its grace window",
+      depositPublic.status === 200 && depositPublic.json?.data?.listing?.status === "deposit_taken",
+      `HTTP ${depositPublic.status} ${depositPublic.json?.data?.listing?.status || ""}`
+    );
+    const rented = await api("POST", `/api/listings/${suspectedListing.id}/lease`, { token: landlord.token });
+    check(
+      "marking rented moves the listing to Rented with a grace window",
+      rented.status === 200 &&
+        rented.json?.data?.listing?.status === "rented" &&
+        Number(rented.json?.data?.listing?.rentedUntil) > Date.now(),
+      `HTTP ${rented.status} ${rented.json?.data?.listing?.status || ""}`
+    );
+    const rentedPublic = await api("GET", `/api/listings/${suspectedListing.id}`);
+    check(
+      "rented listing stays public during its grace window",
+      rentedPublic.status === 200 && rentedPublic.json?.data?.listing?.status === "rented",
+      `HTTP ${rentedPublic.status}`
+    );
     try {
       const { getDb } = await import("../lib/db.js");
       const db = getDb();
@@ -551,6 +615,17 @@ async function main() {
     body: { ...baseListingBody, title: "Verification compliance", description: "Nice unit but no students need apply, sorry everyone." },
   });
   check("compliance scan still blocks discriminatory copy", compliance.status === 422 && compliance.json?.code === "COMPLIANCE", `HTTP ${compliance.status} ${compliance.json?.code || ""}`);
+
+  const serviceAd = await api("POST", "/api/listings", {
+    token: landlord.token,
+    body: { ...baseListingBody, title: "House cleaning service — free quote", description: "We offer professional house cleaning and office cleaning. Fully insured, free quotes, call us today." },
+  });
+  check("service-provider advertisement blocked before publishing", serviceAd.status === 422 && serviceAd.json?.code === "NOT_A_RENTAL_LISTING", `HTTP ${serviceAd.status} ${serviceAd.json?.code || ""}`);
+  const itemAd = await api("POST", "/api/listings", {
+    token: landlord.token,
+    body: { ...baseListingBody, title: "Second-hand dining table for sale", description: "Solid timber dining table, pickup only. Selling because we are moving." },
+  });
+  check("non-rental item advertisement blocked before publishing", itemAd.status === 422 && itemAd.json?.code === "NOT_A_RENTAL_LISTING", `HTTP ${itemAd.status} ${itemAd.json?.code || ""}`);
 
   // ── Share ─────────────────────────────────────────────────────────────────
   console.log("\nShare");

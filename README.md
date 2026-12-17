@@ -49,16 +49,22 @@ Smoke checks:
 curl -s http://127.0.0.1:3210/api/health
 curl -s http://127.0.0.1:3210/api/listings | head -c 300
 
-# Full API contract suite against the local server (108 checks):
+# Full API contract suite against the local server (120 checks):
 BASE_URL=http://127.0.0.1:3210 \
   QA_PASSWORD='local-demo-pw' QA_ADMIN_PASSWORD='local-admin-pw' \
   npm run verify:api
 
-# Acceptance checks for the Dec 2026 QA feedback round (approval workflow,
-# tenant requests + messaging, agency fee, same-day inspections, share, payments):
+# Acceptance checks (approval workflow, PRD listing lifecycle, content
+# classification, tenant requests + messaging, agency fee, inspections, share):
+# run from the repo root; payments checks need PAYMENTS_ALLOW_SANDBOX=1 on the server.
 BASE_URL=http://127.0.0.1:3210 \
   QA_PASSWORD='local-demo-pw' QA_ADMIN_PASSWORD='local-admin-pw' \
-  node qa/scripts/approval-and-requests-check.mjs
+  PAYMENTS_ALLOW_SANDBOX=1 node qa/scripts/approval-and-requests-check.mjs
+
+# Receipts acceptance (sandbox purchase -> PDF receipt, auth boundaries, admin ledger):
+BASE_URL=http://127.0.0.1:3210 \
+  QA_PASSWORD='local-demo-pw' QA_ADMIN_PASSWORD='local-admin-pw' \
+  node qa/scripts/receipts-check.mjs
 
 # Live hardening / security sweep (against a deployed environment):
 BASE_URL=https://renthub.arviontech.org \
@@ -149,9 +155,23 @@ node qa/scripts/e2e.mjs            # browser end-to-end (Playwright)
 - **Mobile**: Flutter screens updated for tenant requests (new fields, edit/delete/fulfil/hide, message tenant), "Post what I need" entry points and pending-review listing handling. **The 1.2.0 APK on the website is unchanged — rebuild/release the APK to ship these mobile changes.**
 - **Tests**: `npm run verify:api` (108 checks), `qa/scripts/approval-and-requests-check.mjs` (48 checks), `flutter analyze`/`flutter test` (15 passed, 1 skipped), live security sweep (50 checks) all passing.
 
+## PRD alignment round (17 Dec 2026)
+
+QA reviewed the live app against the PRD. Full mapping lives in the owner's PRD alignment document; the code changes are:
+
+- **Listing statuses match PRD 4.3**: `pending_review` → `active` → `deposit_taken` → `rented` → `expired` / `rejected` (+ internal `archived`). `lib/listing-status.js` holds the vocabulary, labels, public-visibility predicate and SQL; `lib/db.js` migrates existing rows (`leased` → `rented`/`expired`, `archived` with past expiry → `expired`, `leased_*` columns → `rented_*`). `lib/scheduler.js` expires Active listings at `expires_at` and Deposit Taken / Rented listings after their grace windows (`DEPOSIT_TAKEN_GRACE_HOURS`, `RENTED_GRACE_HOURS`, default 24h); `ensureFresh()` runs the sweep on read paths.
+- **Lifecycle APIs**: `POST /api/listings/:id/deposit` (status `deposit_taken` + grace), `POST /api/listings/:id/lease` (status `rented` + grace; also used by mobile "Mark as Rented"), `POST /api/listings/:id/renew` (Active or Expired; agents need/consume a new $8 credit, landlords free), `PATCH /api/listings/:id` (owner: Active/Deposit Taken/Rented/Archived/Resubmit; admin: any PRD status; `"leased"` accepted as legacy alias for `"rented"`). Deposit-taken/rented listings stay in the public feed and on their detail page during grace; expired/rejected/pending/archived are private.
+- **Seller dashboard + admin console**: PRD status filters and counts, grace countdowns, Mark Deposit Taken / Mark Rented / Reopen as Active / Renew, and Approve / Reject with reason / Take down for live and pending listings; admin stats expose deposit/rented/expired counts.
+- **Payment receipts (PRD FR-14)**: `lib/receipt.js` is a dependency-free PDF 1.4 writer + HMAC-SHA256 signed receipt-token helper (`receipt:<paymentId>:<exp>`, 7-day TTL, secret mirrors `lib/auth.js`). `GET /api/payments/:id/receipt` returns a single-page A4 searchable PDF (receipt no `RH-<id>`, billed-to, Sydney date, description, amount AUD, payment method, reference, Paid/Refunded). Access: owner session/Bearer, admin, or the per-payment signed `?t=` link (so mobile external browsers can download). `/api/me/payments` and `/api/admin/payments` add `receiptUrl`/`paidAt`/`paymentId`; web `/dashboard/billing` (tenants included for lease holding fees) and admin Payments ledger show "Receipt PDF" links; mobile has a new `BillingScreen` (Profile → Billing & receipts).
+- **Pre-moderation classification**: `lib/content-classify.js` blocks obvious service-provider advertisements and non-rental items on create/edit (`422 NOT_A_RENTAL_LISTING`) only when no rental signal is present; agency wording still goes through the `409 AGENT_SUSPECTED` pay-or-review gate (`lib/agent-detect.js`).
+- **Configurable PRD defaults** (`.env.example`): `DEPOSIT_TAKEN_GRACE_HOURS`, `RENTED_GRACE_HOURS`, `TENANT_POST_TTL_DAYS`, `LANDLORD_LISTING_DAYS`, `AGENT_LISTING_PRICE_CENTS`, `AGENT_LISTING_DAYS`.
+- **Mobile**: PRD status tabs (Active / Pending / Rented / Expired), badges, grace countdowns, Mark Deposit Taken / Mark as Rented / Reopen as Active / Renew, Deposit Taken/Rented cards and detail badges, requests parity and the new Billing & receipts screen. Android **1.2.1 (versionCode 12)** is published (GitHub release `v1.2.1`, website updated).
+- **Seed/demo**: one Deposit Taken, one Rented and one Expired listing alongside the Active feed rows so every PRD status is visible immediately.
+- **Tests**: `verify:api` 120, `approval-and-requests-check` 70, `receipts-check` 38 (+1 skipped in sandbox), `api-check` 49 (repeatable), browser smoke 16, live security 50, Flutter analyze clean + 15 tests.
+
 ## Good places to start (upgrade pointers)
 
-Payments live-mode + Stripe webhook registration for the new hosted Checkout add-ons; iOS 1.2 parity + store releases; push notifications (FCM) and email/SMS for messages, inspections and payments (in-app + match alerts exist, email/SMS digests do not); online applications + bond/holding fee + e-sign; agent/landlord CRM with recurring plans; off-site backup + scheduled restore drill; automated test gates in CI; mobile APK release for the QA round changes.
+Payments live-mode + Stripe webhook registration for hosted Checkout; iOS 1.2 parity + store releases; push notifications (FCM) and email/SMS digests; online applications + bond/holding fee + e-sign; agent/landlord CRM with recurring plans; off-site backup + scheduled restore drill; automated test gates in CI; Phase 4 paid service-provider advertising (admin ad review queue + home ad slot already exist); tenant-request public reporting; PRD open questions still needing client confirmation (agent price $5 vs $8, deposit-taken grace 24h vs 3–4 days, advertising placement).
 
 ## Notes for experiments
 

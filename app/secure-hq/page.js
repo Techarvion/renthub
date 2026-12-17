@@ -780,10 +780,14 @@ function AgentReviewPanel({ listings, reload }) {
 }
 
 /* --------------------------------------------------------------- listings */
+// PRD 4.3 listing statuses (plus the internal Archived state for take-downs).
 const LISTING_STATUS_CHIPS = [
-  ["pending_review", "Pending review"],
+  ["pending_review", "Pending Review"],
+  ["active", "Active"],
+  ["deposit_taken", "Deposit Taken"],
+  ["rented", "Rented"],
+  ["expired", "Expired"],
   ["rejected", "Rejected"],
-  ["active", "Live"],
   ["archived", "Archived"],
 ];
 
@@ -823,6 +827,28 @@ function ListingsPanel({ reloadShared }) {
 
   const counts = data?.counts || {};
   const listings = data?.listings || [];
+
+  const rejectForm = (l) => (
+    <div className="rounded-xl border border-line bg-mist/60 p-3">
+      <label htmlFor={`reject-${l.id}`} className="label">Reason sent to the seller</label>
+      <textarea
+        id={`reject-${l.id}`}
+        className="input min-h-20"
+        maxLength={300}
+        value={reason}
+        onChange={(e) => setReason(e.target.value)}
+        placeholder="e.g. Photos don't match the address; please add the bond and resubmit."
+      />
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button type="button" disabled={!!busy} onClick={() => act(l, "reject", { reason })} className="btn btn-primary btn-sm text-red">
+          {busy === `${l.id}:reject` ? "Rejecting…" : "Confirm reject"}
+        </button>
+        <button type="button" onClick={() => { setRejectId(null); setReason(""); }} className="btn btn-ghost btn-sm">
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
 
   return (
     <div className="space-y-4">
@@ -873,8 +899,15 @@ function ListingsPanel({ reloadShared }) {
                     <Link href={`/listing/${l.id}`} className="truncate text-[14px] font-bold text-ink hover:text-pink">
                       {l.title}
                     </Link>
-                    <span className={l.status === "active" ? "badge-verified" : l.status === "rejected" ? "badge-leased" : "badge-muted"}>
-                      {l.status.replace(/_/g, " ")}
+                    <span
+                      className={
+                        l.status === "active" ? "badge-verified"
+                          : l.status === "rejected" ? "badge-leased"
+                          : l.status === "deposit_taken" || l.status === "rented" || l.status === "pending_review" ? "badge-leased"
+                          : "badge-muted"
+                      }
+                    >
+                      {l.statusLabel || l.status.replace(/_/g, " ")}
                     </span>
                     {l.listerType === "agent" ? <span className="badge-agent">Agent</span> : <span className="badge-muted">Landlord</span>}
                     {priceUnpaid && <span className="badge-leased">$8 fee unpaid</span>}
@@ -887,34 +920,22 @@ function ListingsPanel({ reloadShared }) {
                   </p>
                   <p className="mt-0.5 text-[11.5px] text-muted">
                     Submitted {timeAgo(l.createdAt)}
-                    {l.expiresAt ? ` · expires ${new Date(l.expiresAt).toLocaleDateString("en-AU", { day: "numeric", month: "short" })}` : ""}
+                    {l.status === "deposit_taken" && l.depositUntil
+                      ? ` · deposit grace ends ${new Date(l.depositUntil).toLocaleString("en-AU", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`
+                      : l.status === "rented" && (l.rentedUntil || l.leasedUntil)
+                        ? ` · rented grace ends ${new Date(l.rentedUntil || l.leasedUntil).toLocaleString("en-AU", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`
+                        : l.expiresAt
+                          ? ` · ${l.status === "expired" ? "expired" : "expires"} ${new Date(l.expiresAt).toLocaleDateString("en-AU", { day: "numeric", month: "short" })}`
+                          : ""}
                   </p>
                   {l.agentReviewReason && <p className="mt-1 text-[12px] font-medium text-amber">Agent signal: {l.agentReviewReason}</p>}
                   {l.rejectionReason && <p className="mt-1 text-[12px] font-medium text-red">Rejection reason: {l.rejectionReason}</p>}
                 </div>
               </div>
-              {l.status === "pending_review" && (
+              {l.status === "pending_review" ? (
                 <div className="mt-3">
                   {rejectId === l.id ? (
-                    <div className="rounded-xl border border-line bg-mist/60 p-3">
-                      <label htmlFor={`reject-${l.id}`} className="label">Reason sent to the seller</label>
-                      <textarea
-                        id={`reject-${l.id}`}
-                        className="input min-h-20"
-                        maxLength={300}
-                        value={reason}
-                        onChange={(e) => setReason(e.target.value)}
-                        placeholder="e.g. Photos don't match the address; please add the bond and resubmit."
-                      />
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        <button type="button" disabled={!!busy} onClick={() => act(l, "reject", { reason })} className="btn btn-primary btn-sm text-red">
-                          {busy === `${l.id}:reject` ? "Rejecting…" : "Confirm reject"}
-                        </button>
-                        <button type="button" onClick={() => { setRejectId(null); setReason(""); }} className="btn btn-ghost btn-sm">
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
+                    rejectForm(l)
                   ) : (
                     <div className="flex flex-wrap gap-2">
                       <button
@@ -933,14 +954,22 @@ function ListingsPanel({ reloadShared }) {
                     </div>
                   )}
                 </div>
-              )}
-              {(l.status === "active" || l.status === "leased") && (
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button type="button" disabled={!!busy} onClick={() => act(l, "archive")} className="btn btn-secondary btn-sm text-red">
-                    {busy === `${l.id}:archive` ? "…" : "Take down"}
-                  </button>
+              ) : ["active", "deposit_taken", "rented"].includes(l.status) ? (
+                <div className="mt-3">
+                  {rejectId === l.id ? (
+                    rejectForm(l)
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" disabled={!!busy} onClick={() => act(l, "archive")} className="btn btn-secondary btn-sm text-red">
+                        {busy === `${l.id}:archive` ? "…" : "Take down"}
+                      </button>
+                      <button type="button" disabled={!!busy} onClick={() => { setRejectId(l.id); setReason(""); }} className="btn btn-secondary btn-sm text-red">
+                        Reject…
+                      </button>
+                    </div>
+                  )}
                 </div>
-              )}
+              ) : null}
             </div>
           );
         })
@@ -1126,6 +1155,7 @@ function PaymentsPanel() {
                   <th scope="col" className="px-4 py-2.5 font-bold">Status</th>
                   <th scope="col" className="px-4 py-2.5 font-bold">Customer</th>
                   <th scope="col" className="px-4 py-2.5 font-bold">Listing</th>
+                  <th scope="col" className="px-4 py-2.5 font-bold">Receipt</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -1141,6 +1171,15 @@ function PaymentsPanel() {
                     </td>
                     <td className="px-4 py-2.5 text-[12px] text-ink-soft">{p.userName || p.userEmail || "—"}</td>
                     <td className="px-4 py-2.5 text-[12px] text-ink-soft">{p.listingTitle || "—"}</td>
+                    <td className="px-4 py-2.5">
+                      {p.receiptUrl ? (
+                        <a href={p.receiptUrl} className="btn btn-secondary btn-sm !h-7 !px-2.5 !text-[11px]" title="Download PDF receipt">
+                          Receipt PDF
+                        </a>
+                      ) : (
+                        <span className="text-[12px] text-muted">—</span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1312,7 +1351,11 @@ function AdminInner() {
       {stats && (
         <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <Stat label="Members" value={stats.users} hint={`${stats.landlords} landlords · ${stats.agents} agents`} />
-          <Stat label="Live listings" value={stats.listingsActive} hint={`${stats.listingsLeased} leased`} />
+          <Stat
+            label="Live listings"
+            value={stats.listingsActive}
+            hint={`${stats.listingsDepositTaken ?? 0} deposit · ${stats.listingsRented ?? 0} rented · ${stats.listingsExpired ?? 0} expired`}
+          />
           <Stat label="Agent listings" value={stats.agentListingsActive ?? 0} hint="Active paid 4-week" />
           <Stat label="Agent revenue" value={money(stats.agentRevenueCents ?? 0)} hint="Collected all time" />
           <Stat label="Agent review" value={stats.agentReviewPending ?? 0} hint="Suspected agents" />

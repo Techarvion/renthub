@@ -5,6 +5,12 @@ import { matchTenantPostToLandlords } from "@/lib/matching.js";
 
 export const dynamic = "force-dynamic";
 
+// Tenant requests stay live for a configurable period (PRD 5.4; default 14 days).
+export function tenantPostTtlMs() {
+  const days = Number(process.env.TENANT_POST_TTL_DAYS);
+  return (Number.isFinite(days) && days > 0 ? days : 14) * 24 * 60 * 60 * 1000;
+}
+
 export async function GET(req) {
   const p = req.nextUrl.searchParams;
   const where = ["status='active'", "visibility='public'", "expires_at > ?"];
@@ -40,7 +46,7 @@ export async function POST(req) {
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
   ).run(
     id, user.id, value.propertyType, value.beds, value.parking, value.petFriendly, value.suburb, value.postcode,
-    value.lat, value.lng, value.maxRentPerWeek, value.bio, "active", now(), now() + 14 * 24 * 60 * 60 * 1000,
+    value.lat, value.lng, value.maxRentPerWeek, value.bio, "active", now(), now() + tenantPostTtlMs(),
     value.baths, value.minRentPerWeek, value.moveInDate, value.occupants, value.contactPreference, "public"
   );
 

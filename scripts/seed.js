@@ -188,8 +188,8 @@ const LISTING_COLUMNS = [
   "id", "landlord_id", "title", "property_type", "beds", "baths", "parking", "pet_friendly",
   "condition", "rent_per_week", "bond", "suburb", "postcode", "lat", "lng", "address", "description",
   "photos", "available_date", "status", "featured", "premium", "pinned", "views", "created_at",
-  "expires_at", "leased_at", "leased_until", "source", "source_author", "source_url", "fb_post_id",
-  "music_track_id",
+  "expires_at", "rented_at", "rented_until", "deposit_taken_at", "deposit_until",
+  "source", "source_author", "source_url", "fb_post_id", "music_track_id",
 ];
 
 // Curated coherent galleries from data/fixtures/photo-sets.json: each set is
@@ -296,7 +296,8 @@ function seedNativeListings(db, musicIds) {
       beds: 3, baths: 2, parking: "garage", pet_friendly: 1, condition: "like-new", rent_per_week: 92000,
       bond: 368000, suburb: "Ryde", address: "5/30 Buffalo Road, Ryde",
       description: "Spacious three-bedroom unit with two bathrooms, secure garage and a large balcony overlooking landscaped gardens. Close to Top Ryde shopping centre and buses.",
-      available_date: "In 1 week", status: "active", views: 98, created_at: now() - 4 * DAY, photoCount: 6,
+      available_date: "Deposit taken", status: "deposit_taken", views: 98, created_at: now() - 4 * DAY, photoCount: 6,
+      deposit_taken_at: now() - 4 * 3600_000, deposit_until: now() + 20 * 3600_000,
     },
     {
       id: "l7", landlord_id: "u-sarah", title: "Designer Loft, Surry Hills Lifestyle", property_type: "unit",
@@ -310,15 +311,15 @@ function seedNativeListings(db, musicIds) {
       beds: 4, baths: 3, parking: "garage", pet_friendly: 1, condition: "renovated", rent_per_week: 120000,
       bond: 480000, suburb: "Castle Hill", address: "19 Heritage Drive, Castle Hill",
       description: "Elevated family residence with sweeping district views, a media room, and a resort-style pool. Minutes from Castle Towers and quality schools.",
-      available_date: "Leased", status: "leased", views: 511, created_at: now() - 12 * DAY,
-      leased_at: now() - 1 * DAY, leased_until: now() + 47 * 60 * 60 * 1000, photoCount: 5,
+      available_date: "Rented", status: "rented", views: 511, created_at: now() - 12 * DAY,
+      rented_at: now() - 2 * 3600_000, rented_until: now() + 22 * 3600_000, photoCount: 5,
     },
     {
       id: "l9", landlord_id: "u-david", title: "Transit-Side 2-Bed Apartment", property_type: "unit",
       beds: 2, baths: 1, parking: "carspot", pet_friendly: 0, condition: "original", rent_per_week: 64000,
       bond: 256000, suburb: "Strathfield", address: "8/11 The Boulevarde, Strathfield",
       description: "Well-kept apartment a short stroll to Strathfield station. Open-plan living and a leafy outlook.",
-      available_date: "Archived", status: "archived", views: 173, created_at: now() - 32 * DAY,
+      available_date: "Expired", status: "expired", views: 173, created_at: now() - 32 * DAY,
       expires_at: now() - 4 * DAY, photoCount: 4,
     },
     {
@@ -398,8 +399,10 @@ function seedNativeListings(db, musicIds) {
       views: spec.views || 0,
       created_at: createdAt,
       expires_at: spec.expires_at ?? createdAt + LISTING_TTL_MS,
-      leased_at: spec.leased_at ?? null,
-      leased_until: spec.leased_until ?? null,
+      rented_at: spec.rented_at ?? null,
+      rented_until: spec.rented_until ?? null,
+      deposit_taken_at: spec.deposit_taken_at ?? null,
+      deposit_until: spec.deposit_until ?? null,
       source: "native",
       source_author: null,
       source_url: null,

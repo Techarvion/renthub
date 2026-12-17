@@ -29,8 +29,10 @@ export function ListingCard({ listing: l, saved = false, onSave, showTime = fals
   // Synced posts are authored by the Rent Hub system account. That is not an
   // estate agent, so the Agent badge only applies to real agent landlords.
   const isAgent = !synced && (l.landlord?.isAgent === true || l.landlord?.agentBadge === true);
-  const leased = l.status === "leased";
-  const depositTaken = !!l.depositTaken;
+  // PRD 4.3 statuses: deposit-taken and rented listings stay in the public
+  // marketplace during their grace period with a clear badge.
+  const rented = l.status === "rented" || l.status === "leased";
+  const depositTaken = l.status === "deposit_taken";
 
   return (
     <article className={`group relative flex flex-col ${className}`}>
@@ -51,13 +53,9 @@ export function ListingCard({ listing: l, saved = false, onSave, showTime = fals
 
         <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between p-3">
           <span className="flex flex-wrap gap-1.5">
-            {leased && (
-              <span className="badge-leased shadow-sm">Leased</span>
-            )}
-            {!leased && depositTaken && (
-              <span className="badge-leased shadow-sm">Deposit taken</span>
-            )}
-            {!leased && l.featured && <span className="badge-new shadow-sm">Featured</span>}
+            {rented && <span className="badge-leased shadow-sm">Rented</span>}
+            {depositTaken && <span className="badge-leased shadow-sm">Deposit Taken</span>}
+            {!rented && !depositTaken && l.featured && <span className="badge-new shadow-sm">Featured</span>}
           </span>
         </div>
 

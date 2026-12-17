@@ -7,9 +7,11 @@
 //   • same-day duplicate inspection guard
 //   • /api/ready restricted; cheap-listing report; browse minRent/radius; share payload
 //   • web add-on settlement (Stripe Checkout session helper) idempotency
-// Run against a local/dev server with the demo seed:
+// Run from the repository root against a local/dev server with the demo seed:
 //   BASE_URL=http://127.0.0.1:3210 QA_PASSWORD=... QA_ADMIN_PASSWORD=... \
 //     node qa/scripts/approval-and-requests-check.mjs
+// The PRD lifecycle checks time-travel grace windows in the local SQLite DB, so
+// this script is for local/staging verification only (never point it at prod).
 const BASE = (process.env.BASE_URL || "http://127.0.0.1:3210").replace(/\/+$/, "");
 const PW = process.env.QA_PASSWORD || "";
 const APW = process.env.QA_ADMIN_PASSWORD || "";
@@ -91,6 +93,67 @@ if (pid) {
   ck("renew cannot bypass approval", (await api("POST", `/api/listings/${pid}/renew`, { token: peter })).status === 409);
 }
 
+// ── 1b. PRD listing lifecycle: Active → Deposit Taken → Rented → Expired ──
+console.log("1b. Listing lifecycle (PRD 4.3/4.4/4.5)");
+const { getDb: getLocalDb } = await import(new URL("../../lib/db.js", import.meta.url).href);
+const localDb = getLocalDb();
+const seedFeed = (await api("GET", "/api/listings?limit=60")).json?.data?.listings || [];
+ck(
+  "public feed exposes PRD status labels; demo data shows Deposit Taken and Rented",
+  seedFeed.every((l) => typeof l.statusLabel === "string") &&
+    seedFeed.some((l) => l.status === "deposit_taken") &&
+    seedFeed.some((l) => l.status === "rented"),
+  [...new Set(seedFeed.map((l) => l.status))].join(",")
+);
+ck(
+  "public feed only contains public statuses (active / deposit_taken / rented)",
+  seedFeed.every((l) => ["active", "deposit_taken", "rented"].includes(l.status)),
+  [...new Set(seedFeed.map((l) => l.status))].join(",")
+);
+ck("expired demo listing is excluded from the public feed", !seedFeed.some((l) => l.id === "l9"));
+
+const lifeCreate = await api("POST", "/api/listings", { token: peter, body: { ...LISTING, title: `QA lifecycle ${stamp}`, address: "44 Enmore Road" } });
+const lifeId = lifeCreate.json?.data?.listing?.id;
+cleanupListings.push(lifeId);
+await api("PATCH", `/api/admin/listings/${lifeId}`, { token: admin, body: { action: "approve" } });
+const lifeOwner = async () => (await api("GET", `/api/listings/${lifeId}`, { token: peter })).json?.data?.listing;
+ck("approved listing is Active", (await lifeOwner())?.status === "active" && (await lifeOwner())?.statusLabel === "Active");
+
+const dep = await api("POST", `/api/listings/${lifeId}/deposit`, { token: peter });
+const depL = dep.json?.data?.listing || {};
+ck("mark Deposit Taken sets the status and a grace window", dep.status === 200 && depL.status === "deposit_taken" && depL.statusLabel === "Deposit Taken" && depL.depositUntil > Date.now(), `HTTP ${dep.status} ${depL.status || ""}`);
+const depPublic = await api("GET", `/api/listings/${lifeId}`);
+ck("Deposit Taken listing stays public during its grace window", depPublic.status === 200 && depPublic.json?.data?.listing?.status === "deposit_taken", `HTTP ${depPublic.status}`);
+ck("feed shows the Deposit Taken listing during grace", ((await api("GET", "/api/listings?limit=60")).json?.data?.listings || []).some((l) => l.id === lifeId && l.status === "deposit_taken"));
+
+const rent = await api("POST", `/api/listings/${lifeId}/lease`, { token: peter });
+const rentL = rent.json?.data?.listing || {};
+ck("mark Rented sets the status and a grace window", rent.status === 200 && rentL.status === "rented" && rentL.statusLabel === "Rented" && rentL.rentedUntil > Date.now(), `HTTP ${rent.status} ${rentL.status || ""}`);
+ck("Rented listing stays public during its grace window", (await api("GET", `/api/listings/${lifeId}`)).status === 200);
+
+const reopen = await api("PATCH", `/api/listings/${lifeId}`, { token: peter, body: { status: "active" } });
+ck("owner can reopen a grace listing as Active", reopen.status === 200 && reopen.json?.data?.listing?.status === "active", `HTTP ${reopen.status}`);
+ck("owner cannot set a listing straight to Expired", (await api("PATCH", `/api/listings/${lifeId}`, { token: peter, body: { status: "expired" } })).status === 422);
+
+// Deposit-taken grace expiry → Expired (time travel in the local DB).
+await api("POST", `/api/listings/${lifeId}/deposit`, { token: peter });
+localDb.prepare("UPDATE listings SET deposit_until = ? WHERE id = ?").run(Date.now() - 60_000, lifeId);
+const exp1 = await lifeOwner();
+ck("deposit grace expiry moves the listing to Expired", exp1?.status === "expired", exp1?.status || "missing");
+ck("Expired listing is hidden from the public (404)", (await api("GET", `/api/listings/${lifeId}`)).status === 404);
+ck("Expired listing is excluded from the public feed", !((await api("GET", "/api/listings?limit=60")).json?.data?.listings || []).some((l) => l.id === lifeId));
+const renew1 = await api("POST", `/api/listings/${lifeId}/renew`, { token: peter });
+ck("landlord can renew an Expired listing back to Active", renew1.status === 200 && renew1.json?.data?.listing?.status === "active" && renew1.json?.data?.listing?.expiresAt > Date.now(), `HTTP ${renew1.status} ${renew1.json?.error || ""}`);
+
+// Rented grace expiry → Expired → renew.
+await api("POST", `/api/listings/${lifeId}/lease`, { token: peter });
+localDb.prepare("UPDATE listings SET rented_until = ? WHERE id = ?").run(Date.now() - 60_000, lifeId);
+const exp2 = await lifeOwner();
+ck("rented grace expiry moves the listing to Expired", exp2?.status === "expired", exp2?.status || "missing");
+const renew2 = await api("POST", `/api/listings/${lifeId}/renew`, { token: peter });
+ck("Expired listing can be renewed again after a rented cycle", renew2.status === 200 && renew2.json?.data?.listing?.status === "active", `HTTP ${renew2.status}`);
+ck("expired listing cannot be renewed by a non-owner", (await api("POST", `/api/listings/${lifeId}/renew`, { token: mia })).status === 403);
+
 // ── 2. Agency wording gate, reclassify, fee enforcement ──────────────────
 console.log("2. Agency wording + agent fee");
 const agencyBody = { ...LISTING, title: "Ray White Bondi — managed apartment", description: "Licensed real estate agent listing. Inspections by appointment. Apply online via our agency." };
@@ -108,6 +171,16 @@ const unpaidApprove = await api("PATCH", `/api/admin/listings/${reviewId}`, { to
 ck("approval blocked until the $8 fee is paid (409 AGENT_FEE_UNPAID)", unpaidApprove.status === 409 && unpaidApprove.json?.code === "AGENT_FEE_UNPAID", `HTTP ${unpaidApprove.status} ${unpaidApprove.json?.code || ""}`);
 const noCredit = await api("POST", `/api/listings/${reviewId}/use-credit`, { token: peter });
 ck("use-credit without a paid credit → 402 AGENT_PAYMENT_REQUIRED", noCredit.status === 402 && noCredit.json?.code === "AGENT_PAYMENT_REQUIRED", `HTTP ${noCredit.status}`);
+
+// ── 2b. Pre-moderation content classification (PRD 6.3 / 8.4) ────────────
+console.log("2b. Content classification");
+const adService = await api("POST", "/api/listings", { token: peter, body: { ...LISTING, title: "House cleaning service — free quote", description: "We offer professional house cleaning and office cleaning. Fully insured, free quotes, call us today." } });
+ck("service-provider advertisement blocked before publishing", adService.status === 422 && adService.json?.code === "NOT_A_RENTAL_LISTING" && adService.json?.category === "service_provider", `HTTP ${adService.status} ${adService.json?.code || ""}`);
+const adItem = await api("POST", "/api/listings", { token: peter, body: { ...LISTING, title: "Second-hand dining table for sale", description: "Solid timber dining table, pickup only in Bondi. Selling because we are moving." } });
+ck("non-rental item advertisement blocked before publishing", adItem.status === 422 && adItem.json?.code === "NOT_A_RENTAL_LISTING" && adItem.json?.category === "irrelevant", `HTTP ${adItem.status} ${adItem.json?.code || ""}`);
+const adEdit = await api("PATCH", `/api/listings/${lifeId}`, { token: peter, body: { description: "Second-hand sofa for sale, pickup only. Selling cheap." } });
+ck("an approved listing cannot be edited into a non-rental ad", adEdit.status === 422 && adEdit.json?.code === "NOT_A_RENTAL_LISTING", `HTTP ${adEdit.status} ${adEdit.json?.code || ""}`);
+ck("genuine rental copy still passes the classifier", (await lifeOwner())?.status === "active");
 
 // ── 3. Cheap (bait-price) listing does not 500 ───────────────────────────
 console.log("3. Cheap listing + reports");
@@ -206,7 +279,17 @@ if (process.env.PAYMENTS_ALLOW_SANDBOX === "1" || process.env.TEST_PAYMENTS === 
   const feat = await api("POST", `/api/listings/${approvedId}/feature`, { token: peter });
   ck("featured add-on settles through the shared checkout path (sandbox)", feat.status === 200 && feat.json?.data?.paid === true, `HTTP ${feat.status} ${feat.json?.error || ""}`);
 }
-for (const id of cleanupListings.filter(Boolean)) await api("DELETE", `/api/listings/${id}`, { token: peter }).catch(() => {});
+// Hard-delete the fixtures created by this script (cleanupListings) plus their
+// notifications/shares/reports so repeated runs leave the local demo DB clean.
+for (const id of cleanupListings.filter(Boolean)) {
+  localDb.prepare("DELETE FROM notifications WHERE data LIKE ?").run(`%${id}%`);
+  localDb.prepare("DELETE FROM shares WHERE listing_id = ?").run(id);
+  localDb.prepare("DELETE FROM favourites WHERE listing_id = ?").run(id);
+  localDb.prepare("DELETE FROM inspections WHERE listing_id = ?").run(id);
+  localDb.prepare("DELETE FROM reports WHERE listing_id = ?").run(id);
+  localDb.prepare("DELETE FROM listing_credits WHERE listing_id = ?").run(id);
+  localDb.prepare("DELETE FROM listings WHERE id = ?").run(id);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 for (const line of lines) console.log(line);

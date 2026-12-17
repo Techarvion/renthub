@@ -169,7 +169,9 @@ class Listing {
   final int views;
   final int createdAt;
   final int expiresAt;
-  final int? leasedUntil;
+  final int? rentedUntil;
+  final int? depositUntil;
+  final int? depositTakenAt;
   final Landlord? landlord;
 
   // v3
@@ -206,7 +208,9 @@ class Listing {
     required this.views,
     required this.createdAt,
     required this.expiresAt,
-    this.leasedUntil,
+    this.rentedUntil,
+    this.depositUntil,
+    this.depositTakenAt,
     this.landlord,
     this.source = 'native',
     this.sourceAuthor,
@@ -242,7 +246,9 @@ class Listing {
         views: (j['views'] ?? 0) as int,
         createdAt: (j['createdAt'] ?? 0) as int,
         expiresAt: (j['expiresAt'] ?? 0) as int,
-        leasedUntil: j['leasedUntil'] as int?,
+        rentedUntil: (j['rentedUntil'] ?? j['leasedUntil']) as int?,
+        depositUntil: j['depositUntil'] as int?,
+        depositTakenAt: j['depositTakenAt'] as int?,
         landlord: j['landlord'] != null ? Landlord.fromJson(j['landlord'] as Map<String, dynamic>) : null,
         source: '${j['source'] ?? 'native'}',
         sourceAuthor: j['sourceAuthor'] as String?,
@@ -252,17 +258,25 @@ class Listing {
       );
 
   bool get isSynced => source == 'facebook';
-  bool get isLeased => status == 'leased';
+  // PRD 4.3 statuses: Pending Review, Active, Deposit Taken, Rented, Expired, Rejected.
+  bool get isRented => status == 'rented' || status == 'leased';
+  bool get isLeased => isRented;
+  bool get isDepositTaken => status == 'deposit_taken';
+  bool get isExpired => status == 'expired';
+  bool get isArchived => status == 'archived';
   bool get isPendingReview => status == 'pending_review' || status == 'pending';
   bool get isRejected => status == 'rejected';
-  bool get isPublic => status == 'active' || status == 'leased';
+  bool get isPublic => status == 'active' || isDepositTaken || isRented;
   String get statusLabel => switch (status) {
-        'pending_review' || 'pending' => 'Pending review',
+        'pending_review' || 'pending' => 'Pending Review',
+        'active' => 'Active',
+        'deposit_taken' => 'Deposit Taken',
+        'rented' || 'leased' => 'Rented',
+        'expired' => 'Expired',
         'rejected' => 'Rejected',
-        'leased' => 'Leased',
         'archived' => 'Archived',
         'draft' => 'Draft',
-        _ => 'Live',
+        _ => 'Active',
       };
   int get rentDollars => (rentPerWeek / 100).round();
   int get bondDollars => (bond / 100).round();

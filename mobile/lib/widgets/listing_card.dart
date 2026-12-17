@@ -124,8 +124,7 @@ class _Photo extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             AppImage(url: listing.coverPhoto),
-            if (listing.isLeased)
-              Container(color: Brand.ink.withValues(alpha: 0.34)),
+            if (listing.isRented) Container(color: Brand.ink.withValues(alpha: 0.34)),
             // Soft bottom scrim so the photo count stays legible.
             Positioned(
               left: 0,
@@ -174,12 +173,10 @@ class _Photo extends StatelessWidget {
                   tooltip: favourite ? 'Remove from saved' : 'Save listing',
                 ),
               ),
-            if (listing.isLeased)
-              const Positioned(
-                left: 10,
-                top: 10,
-                child: BadgePill('Leased', tone: BadgeTone.amber),
-              )
+            if (listing.isRented)
+              const Positioned(left: 10, top: 10, child: BadgePill('Rented', tone: BadgeTone.amber))
+            else if (listing.isDepositTaken)
+              const Positioned(left: 10, top: 10, child: BadgePill('Deposit Taken', tone: BadgeTone.amber))
             else if (listing.premium)
               const Positioned(left: 10, top: 10, child: BadgePill('Featured', tone: BadgeTone.dark)),
           ],
@@ -200,7 +197,7 @@ class _Badges extends StatelessWidget {
       if (listing.landlord?.agentBadge == true) const BadgePill('Agent', tone: BadgeTone.neutral),
       if (listing.isSynced) const BadgePill('Synced from Facebook', tone: BadgeTone.pink, icon: Icons.facebook),
       if (listing.petFriendly) const BadgePill('Pets ok', tone: BadgeTone.neutral, icon: Icons.pets_outlined),
-      if (listing.premium && !listing.isLeased) const BadgePill('Featured', tone: BadgeTone.neutral),
+      if (listing.premium && listing.status == 'active') const BadgePill('Featured', tone: BadgeTone.neutral),
     ];
     if (badges.isEmpty) return const SizedBox.shrink();
     return Wrap(spacing: 6, runSpacing: 6, children: badges);

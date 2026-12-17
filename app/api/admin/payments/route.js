@@ -1,5 +1,6 @@
 import { getDb } from "@/lib/db.js";
 import { requireRole, ok } from "@/lib/http.js";
+import { receiptUrlForPayment } from "@/lib/receipt.js";
 
 export const dynamic = "force-dynamic";
 
@@ -38,6 +39,9 @@ export async function GET(req) {
       userName: `${r.user_first || ""} ${r.user_last || ""}`.trim() || null,
       listingId: r.listing_id || null,
       listingTitle: r.listing_title || null,
+      // Signed link (7-day TTL) so the admin ledger can open the PDF directly
+      // without attaching an Authorization header; null for unpaid rows.
+      receiptUrl: receiptUrlForPayment({ id: r.id, status: r.status }),
     })),
     totals: totals.map((t) => ({ kind: t.kind, count: t.count, amountCents: t.amount })),
     revenueCents,

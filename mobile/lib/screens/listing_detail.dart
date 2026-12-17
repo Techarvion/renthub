@@ -208,7 +208,7 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
   Future<void> _report() async {
     final listing = _listing;
     if (listing == null) return;
-    const reasons = ['Scam or fake listing', 'Price looks wrong', 'Already leased', 'Discriminatory language', 'Something else'];
+    const reasons = ['Scam or fake listing', 'Price looks wrong', 'Already rented', 'Discriminatory language', 'Something else'];
     final api = context.read<AppState>().api;
     final chosen = await showModalBottomSheet<String>(
       context: context,
@@ -562,7 +562,8 @@ class _TitleBlock extends StatelessWidget {
             if (listing.landlord?.agentBadge == true) const BadgePill('Agent', tone: BadgeTone.neutral),
             if (listing.petFriendly) const BadgePill('Pets ok', tone: BadgeTone.neutral, icon: Icons.pets_outlined),
             if (listing.condition == 'new') const BadgePill('New build', tone: BadgeTone.pink),
-            if (listing.isLeased) const BadgePill('Leased', tone: BadgeTone.amber),
+            if (listing.isRented) const BadgePill('Rented', tone: BadgeTone.amber),
+            if (listing.isDepositTaken) const BadgePill('Deposit Taken', tone: BadgeTone.amber),
           ],
         ),
       ],

@@ -15,16 +15,24 @@ import { matchListingToSavedSearches } from "@/lib/matching.js";
 import { suburbsOnLine, findSuburb } from "@/lib/sydney.js";
 import { planForLister } from "@/lib/pricing.js";
 import { detectAgentSignals } from "@/lib/agent-detect.js";
+import { classifyListingContent } from "@/lib/content-classify.js";
 import { sendEmail } from "@/lib/email.js";
 import { sendSms } from "@/lib/sms.js";
 import { geocodeListingAddress } from "@/lib/geocode.js";
+import { PUBLIC_LISTING_WHERE } from "@/lib/listing-status.js";
+import { ensureFresh } from "@/lib/scheduler.js";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req) {
+  ensureFresh();
   const p = req.nextUrl.searchParams;
-  const where = ["status IN ('active','leased')"];
-  const args = [];
+  const t = now();
+  // Public marketplace: Active + Deposit Taken + Rented while inside their
+  // grace windows (PRD 4.3/4.4). Expired, rejected, archived and pending-review
+  // listings never appear here.
+  const where = [PUBLIC_LISTING_WHERE];
+  const args = [t, t, t];
 
   const q = (p.get("q") || "").trim();
   if (q) {
@@ -123,6 +131,12 @@ export async function POST(req) {
   }
   const { errors, value } = validateListing(body);
   if (errors.length) return fail(errors[0], 422, { errors });
+  // Pre-moderation classification (PRD 6.3 / 8.4): stop obvious service-provider
+  // ads and non-rental items before they are published or queued.
+  const classification = classifyListingContent({ title: value.title, description: value.description });
+  if (classification.blocked) {
+    return fail(classification.message, 422, { code: "NOT_A_RENTAL_LISTING", category: classification.category });
+  }
   const music = validateMusicTrackId(body.musicTrackId);
   if (music.error) return fail(music.error.message, 422, { code: music.error.code });
 
